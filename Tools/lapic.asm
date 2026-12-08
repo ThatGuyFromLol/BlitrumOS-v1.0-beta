@@ -47,6 +47,8 @@ global lapic_timer_init_ms
 global lapic_timer_init_us
 global lapic_timer_stop
 global lapic_timer_handler
+global lapic_timer_get_ticks
+global lapic_timer_get_uptime_seconds
 
 
 ; ==============================================================================
@@ -982,6 +984,11 @@ lapic_timer_init_us:
     mov ecx, eax
 
     call lapic_timer_init
+    test eax, eax
+    jz .done
+
+    mov [rel lapic_timer_interval_us], r8d
+    mov qword [rel lapic_timer_ticks], 0
 
     jmp .done
 
@@ -1056,9 +1063,36 @@ lapic_timer_stop:
 
 lapic_timer_handler:
 
+    lock inc qword [rel lapic_timer_ticks]
+
     call lapic_eoi
 
     jmp scheduler_dispatch
+
+
+; Returns the number of LAPIC timer interrupts since initialization.
+lapic_timer_get_ticks:
+    mov rax, [rel lapic_timer_ticks]
+    ret
+
+
+; Returns uptime in whole seconds using the configured timer interval.
+lapic_timer_get_uptime_seconds:
+    mov eax, [rel lapic_timer_interval_us]
+    test eax, eax
+    jz .no_timer
+
+    mov rcx, rax
+    mov rax, [rel lapic_timer_ticks]
+    mul rcx
+
+    mov rcx, 1000000
+    div rcx
+    ret
+
+.no_timer:
+    xor eax, eax
+    ret
 
 
 ; ==============================================================================
@@ -1089,3 +1123,11 @@ lapic_timer_calibrated:
 
 lapic_timer_running:
     db 0
+
+align 8
+lapic_timer_interval_us:
+    dd 0
+
+align 8
+lapic_timer_ticks:
+    dq 0

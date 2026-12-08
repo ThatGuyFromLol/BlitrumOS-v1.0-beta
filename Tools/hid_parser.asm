@@ -44,6 +44,12 @@ MOD_RCTRL   equ 0x10
 MOD_RSHIFT  equ 0x20
 MOD_RALT    equ 0x40
 
+PS2_STATUS_PORT equ 0x64
+PS2_DATA_PORT   equ 0x60
+
+PS2_LEFT_SHIFT  equ 0x01
+PS2_RIGHT_SHIFT equ 0x02
+
 
 ; ==============================================================================
 ; DATA
@@ -69,6 +75,15 @@ last_scancode:
     db 0
 
 modifier_state:
+    db 0
+
+ps2_shift_state:
+    db 0
+
+ps2_caps_lock:
+    db 0
+
+ps2_caps_down:
     db 0
 
 
@@ -164,6 +179,29 @@ scancode_shift_table:
     db '8','9','0','.',0,0,0,0
 
 
+align 16
+
+ps2_set1_table:
+    db 0, 27, '1', '2', '3', '4', '5', '6'
+    db '7', '8', '9', '0', '-', '=', 8, 9
+    db 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i'
+    db 'o', 'p', '[', ']', 13, 0, 'a', 's'
+    db 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';'
+    db 39, '`', 0, 0x5C, 'z', 'x', 'c', 'v'
+    db 'b', 'n', 'm', ',', '.', '/', 0, '*'
+    db 0, ' ', 0, 0, 0, 0, 0, 0
+
+ps2_set1_shift_table:
+    db 0, 27, '!', '@', '#', '$', '%', '^'
+    db '&', '*', '(', ')', '_', '+', 8, 9
+    db 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'
+    db 'O', 'P', '{', '}', 13, 0, 'A', 'S'
+    db 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':'
+    db 34, '~', 0, '|', 'Z', 'X', 'C', 'V'
+    db 'B', 'N', 'M', '<', '>', '?', 0, '*'
+    db 0, ' ', 0, 0, 0, 0, 0, 0
+
+
 ; ==============================================================================
 ; HID INIT
 ;
@@ -201,6 +239,9 @@ hid_init:
     mov byte [last_keycode], 0
     mov byte [last_scancode], 0
     mov byte [modifier_state], 0
+    mov byte [ps2_shift_state], 0
+    mov byte [ps2_caps_lock], 0
+    mov byte [ps2_caps_down], 0
 
     pop rbx
     pop rax
@@ -514,6 +555,130 @@ hid_get_last_key:
 
     mov byte [last_keycode], 0
 
+    test al, al
+    jnz .done
+
+    push rbx
+    push rdx
+
+    mov dx, PS2_STATUS_PORT
+    in al, dx
+
+    test al, 1
+    jz .no_key
+
+    test al, 0x20
+    jnz .no_key
+
+    test al, 0xC0
+    jnz .no_key
+
+    mov dx, PS2_DATA_PORT
+    in al, dx
+
+    cmp al, 0xE0
+    je .no_key
+
+    cmp al, 0xE1
+    je .no_key
+
+    cmp al, 0x2A
+    je .left_shift_on
+
+    cmp al, 0x36
+    je .right_shift_on
+
+    cmp al, 0xAA
+    je .left_shift_off
+
+    cmp al, 0xB6
+    je .right_shift_off
+
+    cmp al, 0x3A
+    je .caps_lock_on
+
+    cmp al, 0xBA
+    je .caps_lock_off
+
+    test al, 0x80
+    jnz .no_key
+
+    cmp al, 0x3F
+    ja .no_key
+
+    movzx ebx, al
+    test byte [ps2_shift_state], PS2_LEFT_SHIFT | PS2_RIGHT_SHIFT
+    jz .normal_key
+
+    lea rdx, [rel ps2_set1_shift_table]
+    movzx eax, byte [rdx + rbx]
+    jmp .apply_caps_lock
+
+.normal_key:
+    lea rdx, [rel ps2_set1_table]
+    movzx eax, byte [rdx + rbx]
+
+.apply_caps_lock:
+    test al, al
+    jz .no_key
+
+    cmp byte [ps2_caps_lock], 0
+    je .done_saved
+
+    cmp al, 'a'
+    jb .check_uppercase
+
+    cmp al, 'z'
+    ja .check_uppercase
+
+    sub al, 'a' - 'A'
+    jmp .done_saved
+
+.check_uppercase:
+    cmp al, 'A'
+    jb .done_saved
+
+    cmp al, 'Z'
+    ja .done_saved
+
+    add al, 'a' - 'A'
+    jmp .done_saved
+
+.left_shift_on:
+    or byte [ps2_shift_state], PS2_LEFT_SHIFT
+    jmp .no_key
+
+.right_shift_on:
+    or byte [ps2_shift_state], PS2_RIGHT_SHIFT
+    jmp .no_key
+
+.left_shift_off:
+    and byte [ps2_shift_state], ~PS2_LEFT_SHIFT
+    jmp .no_key
+
+.right_shift_off:
+    and byte [ps2_shift_state], ~PS2_RIGHT_SHIFT
+    jmp .no_key
+
+.caps_lock_on:
+    cmp byte [ps2_caps_down], 0
+    jne .no_key
+
+    xor byte [ps2_caps_lock], 1
+    mov byte [ps2_caps_down], 1
+    jmp .no_key
+
+.caps_lock_off:
+    mov byte [ps2_caps_down], 0
+
+.no_key:
+    xor eax, eax
+
+.done_saved:
+    pop rdx
+    pop rbx
+
+.done:
     ret
 
 

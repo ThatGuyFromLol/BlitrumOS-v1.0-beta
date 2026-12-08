@@ -49,7 +49,8 @@ extern screen_width
 extern screen_height
 extern screen_pps
 
-extern pit_get_ticks
+extern lapic_timer_get_ticks
+extern lapic_timer_get_uptime_seconds
 
 
 ; ==============================================================================
@@ -132,7 +133,7 @@ msg_help8:
     db "  uptime   - czas pracy systemu", 0
 
 msg_help9:
-    db "  ticks    - licznik PIT", 0
+    db "  ticks    - licznik timera", 0
 
 msg_help10:
     db "  gui      - odswiezenie GUI", 0
@@ -173,7 +174,7 @@ msg_seconds:
     db " sekund", 0
 
 msg_ticks:
-    db "PIT ticks: ", 0
+    db "Timer ticks: ", 0
 
 
 cmd_help:
@@ -749,27 +750,7 @@ shell_execute:
     call shell_print
 
 
-    ; --------------------------------------------------------------------------
-    ; Pobierz ticki.
-    ;
-    ; PIT = 1000 Hz
-    ; 1000 ticków = 1 sekunda
-    ; --------------------------------------------------------------------------
-
-    call pit_get_ticks
-
-    xor rdx, rdx
-
-    mov rcx, 1000
-
-    div rcx
-
-    ; RAX = sekundy
-
-
-    mov rbx, rax
-
-    mov rax, rbx
+    call lapic_timer_get_uptime_seconds
 
     call shell_print_number
 
@@ -791,7 +772,7 @@ shell_execute:
 
     call shell_print
 
-    call pit_get_ticks
+    call lapic_timer_get_ticks
 
     call shell_print_number
 
@@ -1123,6 +1104,10 @@ shell_backspace_char:
     push rdx
     push r8
     push rsi
+    push r9
+    push r10
+    push r11
+    push r12
 
 
     cmp dword [shell_cursor_x], SHELL_X
@@ -1133,30 +1118,39 @@ shell_backspace_char:
     sub dword [shell_cursor_x], 8
 
 
-    sub rsp, 16
+    mov r9d, [shell_cursor_y]
+    lea r11d, [r9d + 16]
 
+.clear_row:
+    cmp r9d, r11d
+    jae .done
 
-    mov byte [rsp], ' '
+    mov r10d, [shell_cursor_x]
+    lea r12d, [r10d + 8]
 
-    mov byte [rsp + 1], 0
+.clear_column:
+    cmp r10d, r12d
+    jae .next_row
 
+    mov ecx, r10d
+    mov edx, r9d
+    xor r8d, r8d
+    call gui_draw_to_backbuffer
 
-    mov ecx, [shell_cursor_x]
+    inc r10d
+    jmp .clear_column
 
-    mov edx, [shell_cursor_y]
-
-    xor r8, r8
-
-    mov rsi, rsp
-
-    call gui_draw_string
-
-
-    add rsp, 16
+.next_row:
+    inc r9d
+    jmp .clear_row
 
 
 .done:
 
+    pop r12
+    pop r11
+    pop r10
+    pop r9
     pop rsi
     pop r8
     pop rdx
@@ -1240,6 +1234,7 @@ shell_println:
 
 shell_print:
 
+    push rax
     push rcx
     push rdx
     push r8
@@ -1254,14 +1249,23 @@ shell_print:
     call gui_draw_string
 
 
-    ; --------------------------------------------------------------------------
-    ; Przybliżona długość tekstu nie jest tutaj liczona.
-    ; Używane jest tylko przez komendy, które same zarządzają pozycją.
-    ; --------------------------------------------------------------------------
+    xor eax, eax
+
+.count_chars:
+    cmp byte [rsi + rax], 0
+    je .advance_cursor
+
+    inc eax
+    jmp .count_chars
+
+.advance_cursor:
+    shl eax, 3
+    add dword [shell_cursor_x], eax
 
     pop r8
     pop rdx
     pop rcx
+    pop rax
 
     ret
 

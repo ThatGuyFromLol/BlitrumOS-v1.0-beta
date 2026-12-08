@@ -20,7 +20,7 @@ KLUCZOWE INNOWACJE:
 - Shell tekstowy — interaktywna konsola z komendami
 - BSOD — niebieski ekran paniki z pełnymi informacjami o crashu
 - Serial debug — logi przez COM1 (QEMU -serial stdio)
-- PIT Timer — 1000Hz system timer, scheduler dispatch co 1ms
+- LAPIC timer — scheduler tick co 500 us, używany do liczników i uptime
 
 ---
 
@@ -61,7 +61,7 @@ BlitrumOS/
 ├── Tools/
 │   ├── ppm.asm                # Physical Memory Manager
 │   ├── idt.asm                # Interrupt Descriptor Table
-│   ├── pit_timer.asm          # PIT Timer (1000Hz)
+│   ├── pit_timer.asm          # PIT helpers
 │   ├── gui_hdr.asm            # HDR GUI Engine (64-bit ARGB)
 │   ├── gui_men.asm            # GUI Manager + Widgets
 │   ├── video_gop.asm          # Graphics Output Protocol (UEFI)
@@ -227,7 +227,7 @@ UKOŃCZONE:
 - Long Mode (64-bit)
 - PMM — Physical Memory Manager
 - IDT — obsługa wyjątków
-- PIT Timer 1000Hz
+- LAPIC Timer 500 us
 - AHCI — odczyt dysków SATA
 - USB 3.0 xHCI + przerwania
 - Klawiatura + mysz (HID parser)
