@@ -182,6 +182,8 @@ pmm_init:
     push r14
     push r15
 
+    mov r10, MAX_PHYSICAL_ADDRESS
+
 
     ; ==========================================================================
     ; PMM NA POCZĄTKU NIE JEST GOTOWY
@@ -284,7 +286,7 @@ pmm_init:
     ; nie może zostać użyty przez PMM.
     ; --------------------------------------------------------------------------
 
-    cmp rax, MAX_PHYSICAL_ADDRESS
+    cmp rax, r10
     jae .next_max_descriptor
 
 
@@ -307,7 +309,7 @@ pmm_init:
     ; Przytnij region do 4 GiB.
     ; --------------------------------------------------------------------------
 
-    cmp rdx, MAX_PHYSICAL_ADDRESS
+    cmp rdx, r10
 
     jbe .region_end_ok
 
@@ -347,7 +349,7 @@ pmm_init:
     ; MAKSYMALNA GRANICA PMM = 4 GiB
     ; ==========================================================================
 
-    cmp r15, MAX_PHYSICAL_ADDRESS
+    cmp r15, r10
 
     jbe .max_address_limited
 
@@ -486,7 +488,7 @@ pmm_init:
     ; REGION NIE MOŻE ZACZYNAĆ SIĘ >= 4 GiB
     ; ==========================================================================
 
-    cmp rax, MAX_PHYSICAL_ADDRESS
+    cmp rax, r10
 
     jae .next_bitmap_region
 
@@ -540,7 +542,7 @@ pmm_init:
     ; OGRANICZ KONIEC REGIONU DO 4 GiB
     ; ==========================================================================
 
-    cmp rdx, MAX_PHYSICAL_ADDRESS
+    cmp rdx, r10
 
     jbe .bitmap_region_end_valid
 
@@ -683,7 +685,7 @@ pmm_init:
     ; Region >= 4 GiB?
     ; --------------------------------------------------------------------------
 
-    cmp rbx, MAX_PHYSICAL_ADDRESS
+    cmp rbx, r10
 
     jae .next_descriptor
 
@@ -710,7 +712,7 @@ pmm_init:
     ; Jeżeli dotarliśmy do 4 GiB, koniec regionu dla PMM.
     ; --------------------------------------------------------------------------
 
-    cmp rbx, MAX_PHYSICAL_ADDRESS
+    cmp rbx, r10
 
     jae .next_descriptor
 
@@ -992,7 +994,8 @@ pmm_alloc_page:
     ; Ostateczna kontrola.
     ; --------------------------------------------------------------------------
 
-    cmp rax, MAX_PHYSICAL_ADDRESS
+    mov rdx, MAX_PHYSICAL_ADDRESS
+    cmp rax, rdx
 
     jae .alloc_failed
 
@@ -1178,7 +1181,8 @@ pmm_alloc_contiguous:
     ; OSTATECZNA KONTROLA 4 GiB
     ; ==========================================================================
 
-    cmp rax, MAX_PHYSICAL_ADDRESS
+    mov r11, MAX_PHYSICAL_ADDRESS
+    cmp rax, r11
 
     jae .contig_fail
 
@@ -1194,7 +1198,7 @@ pmm_alloc_contiguous:
 
     jc .contig_fail
 
-    cmp rdx, MAX_PHYSICAL_ADDRESS
+    cmp rdx, r11
 
     ja .contig_fail
 
@@ -1262,7 +1266,8 @@ pmm_free_page:
     ; ADRES MUSI BYĆ PONIŻEJ 4 GiB
     ; ==========================================================================
 
-    cmp rcx, MAX_PHYSICAL_ADDRESS
+    mov rax, MAX_PHYSICAL_ADDRESS
+    cmp rcx, rax
 
     jae .free_done
 

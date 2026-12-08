@@ -240,10 +240,11 @@ serial_print_hex:
 ; ==============================================================================
 ; FUNKCJA: serial_log
 ; Wysyła log z prefixem "[OS] ".
-; Wejście: RSI = adres stringa
+; Wejście: RDI = adres stringa
 ; ==============================================================================
 serial_log:
     push rsi
+    mov rsi, rdi
 
     ; Wyślij prefix
     push rsi

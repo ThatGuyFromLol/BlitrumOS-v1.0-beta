@@ -57,6 +57,8 @@ global scheduler_dispatch
 global scheduler_event_loop
 global scheduler_task_exit
 
+extern shell_run
+
 
 ; ==============================================================================
 ; CONSTANTS
@@ -1070,12 +1072,6 @@ scheduler_task_exit:
 ;
 ; Główna pętla idle.
 ;
-; UWAGA:
-;
-; shell_run() jest uruchamiany przez Kernel.asm.
-;
-; Nie uruchamiamy go tutaj ponownie.
-;
 ; ==============================================================================
 
 scheduler_event_loop:
@@ -1083,6 +1079,9 @@ scheduler_event_loop:
 .idle_loop:
 
     hlt
+    sub rsp, 8
+    call shell_run
+    add rsp, 8
 
     jmp .idle_loop
 

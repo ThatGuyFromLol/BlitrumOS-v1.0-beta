@@ -141,7 +141,7 @@ GOP_MODE_FB_SIZE_OFFSET equ 0x20
 GOP_INFO_WIDTH_OFFSET   equ 0x04
 GOP_INFO_HEIGHT_OFFSET  equ 0x08
 GOP_INFO_FORMAT_OFFSET  equ 0x0C
-GOP_INFO_PPS_OFFSET     equ 0x10
+GOP_INFO_PPS_OFFSET     equ 0x20
 
 
 ; ==============================================================================
@@ -176,9 +176,6 @@ LOADED_IMAGE_DEVICE_HANDLE equ 0x18
 ; ==============================================================================
 
 _start:
-
-    mov al, 'A'
-    out 0xE9, al
 
     mov [rel image_handle], rcx
     mov [rel sys_table], rdx
@@ -228,9 +225,6 @@ _start:
 
     test rax, rax
     jnz hang
-
-    mov al, 'B'
-    out 0xE9, al
 
     mov rbx, [rel gop_ptr]
 
@@ -351,9 +345,6 @@ _start:
 
     test rax, rax
     jnz hang
-
-    mov al, 'C'
-    out 0xE9, al
 
     mov rbx, [rel loaded_image]
 
@@ -569,9 +560,6 @@ _start:
     cmp rax, [rel kernel_size]
     jne hang
 
-    mov al, 'D'
-    out 0xE9, al
-
 
 ; ==============================================================================
 ; 14. CLOSE KERNEL FILE
@@ -747,9 +735,6 @@ _start:
     cmp rax, rdx
     jne hang
 
-    mov al, 'E'
-    out 0xE9, al
-
 
 ; ==============================================================================
 ; 18. CHECK MEMORY MAP SIZE
@@ -797,9 +782,6 @@ _start:
 
     test rax, rax
     jnz hang
-
-    mov al, 'F'
-    out 0xE9, al
 
 
 ; ==============================================================================
@@ -947,9 +929,6 @@ _start:
 
 .boot_services_exited:
 
-    mov al, 'G'
-    out 0xE9, al
-
     cli
 
     mov qword [rel boot_services], 0
@@ -970,9 +949,6 @@ _start:
 ; ==============================================================================
 
 hang:
-
-    mov al, '!'
-    out 0xE9, al
 
     cli
 

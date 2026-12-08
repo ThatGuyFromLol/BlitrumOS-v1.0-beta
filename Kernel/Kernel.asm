@@ -39,6 +39,7 @@ extern serial_log
 extern bsod_init
 
 extern hid_init
+extern shell_init
 
 extern gui_init
 extern gui_draw_window
@@ -108,9 +109,6 @@ GUI_WINDOW_MARGIN           equ 32
 ; =============================================================================
 
 _start:
-    mov al, 'K'
-    out 0xE9, al
-
     cli
     cld
 
@@ -135,9 +133,6 @@ _start:
 
     ; GDT
     call gdt_init
-
-    mov al, 'L'
-    out 0xE9, al
 
     ; Serial logging
     call serial_init
@@ -389,6 +384,7 @@ _start:
     jz kernel_xhci_irq_error
 
 .xhci_interrupt_ready:
+
     lea rdi, [rel msg_xhci_irq_ready]
     call serial_log
 
@@ -398,8 +394,7 @@ _start:
     lea rdi, [rel msg_interrupts_enabled]
     call serial_log
 
-    ; Draw the initial GUI window.
-    call kernel_draw_initial_window
+    call shell_init
     call gui_refresh_screen
 
     lea rdi, [rel msg_kernel_ready]
