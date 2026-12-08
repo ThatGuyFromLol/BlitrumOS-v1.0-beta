@@ -606,6 +606,9 @@ hid_get_last_key:
     test al, 0x80
     jnz .no_key
 
+    cmp al, 0x3C
+    je .f2_key
+
     cmp al, 0x3F
     ja .no_key
 
@@ -645,6 +648,10 @@ hid_get_last_key:
     ja .done_saved
 
     add al, 'a' - 'A'
+    jmp .done_saved
+
+.f2_key:
+    mov eax, 0x80
     jmp .done_saved
 
 .left_shift_on:

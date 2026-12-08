@@ -30,6 +30,7 @@ extern ac97_is_playing
 extern bsod_test
 
 extern tgfs_create_file
+extern tgfs_write_file
 extern tgfs_rename_file
 extern tgfs_delete_file
 
@@ -49,11 +50,17 @@ MODE_IMAGE      equ 3
 MODE_AUDIO      equ 4
 MODE_VIDEO      equ 5
 MODE_TERMINAL   equ 6
+MODE_EDITOR     equ 7
 FILE_ACTION_CREATE equ 1
 FILE_ACTION_RENAME equ 2
 FILE_ACTION_DELETE equ 3
 FILE_OPERATION_SUCCESS equ 1
 FILE_OPERATION_FAILED equ 2
+EDITOR_STATUS_SAVED equ 1
+EDITOR_STATUS_FAILED equ 2
+EDITOR_STATUS_OPEN_ERROR equ 3
+EDITOR_STATUS_FULL equ 4
+EDITOR_BUFFER_SIZE equ 4096
 
 TAG_APPLICATION equ 0x00000004
 TAG_IMAGE       equ 0x00000008
@@ -178,7 +185,25 @@ desktop_tgfs_hint:
 desktop_empty_files:
     db "No files found on this TGFS volume.", 0
 desktop_text_hint:
-    db "Esc returns to the previous screen.", 0
+    db "Press E or click Edit to change this text. Esc returns.", 0
+desktop_editor_title:
+    db "Text Editor", 0
+desktop_editor_hint:
+    db "Type at the end; Enter adds a line; Backspace deletes; F2 saves; Esc discards.", 0
+desktop_editor_saved:
+    db "Saved to TGFS.", 0
+desktop_editor_save_error:
+    db "Save failed. Check disk space and the TGFS volume.", 0
+desktop_editor_open_error:
+    db "Editing supports tagged text files up to 4 KiB.", 0
+desktop_editor_full:
+    db "Editor limit reached (4 KiB).", 0
+desktop_text_edit_label:
+    db "Edit (E)", 0
+desktop_editor_save_label:
+    db "Save (F2)", 0
+desktop_editor_cancel_label:
+    db "Cancel (Esc)", 0
 desktop_bmp_error:
     db "Unsupported BMP: expected an uncompressed 24-bit bitmap.", 0
 desktop_wav_error:
@@ -256,6 +281,13 @@ desktop_file_input:
     resb 16
 desktop_file_input_length:
     resd 1
+align 16
+desktop_editor_buffer:
+    resb EDITOR_BUFFER_SIZE
+desktop_editor_length:
+    resd 1
+desktop_editor_status:
+    resb 1
 
 section .text
 
@@ -269,6 +301,8 @@ desktop_init:
     mov byte [rel desktop_file_action], 0
     mov byte [rel desktop_file_operation_status], 0
     mov dword [rel desktop_file_input_length], 0
+    mov dword [rel desktop_editor_length], 0
+    mov byte [rel desktop_editor_status], 0
     call ac97_init
     call desktop_refresh_file_list
     call desktop_render
@@ -554,6 +588,76 @@ desktop_apply_file_delete:
     jmp desktop_finish_file_operation
 
 
+desktop_enter_editor:
+    mov eax, [rel desktop_current_tags]
+    test eax, TAG_TEXT
+    jz .editor_unavailable
+
+    mov rax, [rel desktop_file_size]
+    cmp rax, EDITOR_BUFFER_SIZE
+    ja .editor_unavailable
+
+    mov [rel desktop_editor_length], eax
+    mov rcx, rax
+    mov rsi, FILE_LOAD_ADDR
+    lea rdi, [rel desktop_editor_buffer]
+    rep movsb
+    mov byte [rel desktop_editor_status], 0
+    mov dword [rel desktop_mode], MODE_EDITOR
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+.editor_unavailable:
+    mov byte [rel desktop_editor_status], EDITOR_STATUS_OPEN_ERROR
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+
+desktop_save_editor:
+    push rsi
+    push rdi
+    push rax
+
+    cmp dword [rel desktop_editor_length], 0
+    je .save_failed
+
+    mov rcx, [rel desktop_tgfs_port]
+    mov edx, [rel desktop_current_id]
+    lea r8, [rel desktop_editor_buffer]
+    mov r9d, [rel desktop_editor_length]
+    call tgfs_write_file
+    jc .save_failed
+
+    mov eax, [rel desktop_editor_length]
+    mov [rel desktop_file_size], rax
+    lea rsi, [rel desktop_editor_buffer]
+    mov rdi, FILE_LOAD_ADDR
+    mov rcx, rax
+    rep movsb
+    mov byte [rdi], 0
+
+    call desktop_refresh_file_list
+    mov byte [rel desktop_editor_status], EDITOR_STATUS_SAVED
+    jmp .save_done
+
+.save_failed:
+    mov byte [rel desktop_editor_status], EDITOR_STATUS_FAILED
+
+.save_done:
+    mov byte [rel desktop_redraw_needed], 1
+    pop rax
+    pop rdi
+    pop rsi
+    ret
+
+
+desktop_cancel_editor:
+    mov dword [rel desktop_mode], MODE_TEXT
+    mov byte [rel desktop_editor_status], 0
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+
 desktop_finish_file_operation:
     mov byte [rel desktop_file_action], 0
     call desktop_clear_file_input
@@ -636,6 +740,8 @@ desktop_render:
     cmp eax, MODE_FILES
     je .draw_files
     cmp eax, MODE_TEXT
+    je .draw_text
+    cmp eax, MODE_EDITOR
     je .draw_text
     cmp eax, MODE_IMAGE
     je .draw_image
@@ -1172,19 +1278,74 @@ desktop_render_text:
     push r15
     push rsi
 
+    cmp dword [rel desktop_mode], MODE_EDITOR
+    jne .text_view_title
+    lea rsi, [rel desktop_editor_title]
+    jmp .text_title_ready
+
+.text_view_title:
     lea rsi, [rel desktop_text_title]
+
+.text_title_ready:
     call desktop_draw_window
     call desktop_draw_current_file_name
 
     cmp byte [rel desktop_file_error], 0
     jne .text_error
 
+    cmp dword [rel desktop_mode], MODE_EDITOR
+    jne .text_file_buffer
+    lea r12, [rel desktop_editor_buffer]
+    mov r13d, [rel desktop_editor_length]
+    jmp .text_size_ready
+
+.text_file_buffer:
     mov r12, FILE_LOAD_ADDR
     mov r13, [rel desktop_file_size]
     cmp r13, 4096
     jbe .text_size_ready
     mov r13, 4096
 .text_size_ready:
+    xor ebx, ebx
+    cmp dword [rel desktop_mode], MODE_EDITOR
+    jne .text_init_scan
+
+    mov rsi, r12
+    mov rcx, r13
+    xor r10d, r10d
+    xor r9d, r9d
+.editor_count_scan:
+    test rcx, rcx
+    jz .editor_count_done
+    mov al, [rsi]
+    inc rsi
+    dec rcx
+    cmp al, 13
+    je .editor_count_scan
+    cmp al, 10
+    je .editor_count_newline
+    cmp r10d, 72
+    jb .editor_count_character
+    inc r9d
+    xor r10d, r10d
+.editor_count_character:
+    inc r10d
+    jmp .editor_count_scan
+.editor_count_newline:
+    inc r9d
+    xor r10d, r10d
+    jmp .editor_count_scan
+.editor_count_done:
+    test r10d, r10d
+    jz .editor_count_offset
+    inc r9d
+.editor_count_offset:
+    cmp r9d, 22
+    jbe .text_init_scan
+    mov ebx, r9d
+    sub ebx, 22
+
+.text_init_scan:
     xor r14d, r14d
     xor r15d, r15d
 
@@ -1216,14 +1377,18 @@ desktop_render_text:
 .text_flush_line:
     lea rdi, [rel desktop_text_line]
     mov byte [rdi + r14], 0
+    cmp r15d, ebx
+    jb .text_skip_line
     mov ecx, WINDOW_X + 24
     mov eax, r15d
+    sub eax, ebx
     imul eax, 18
     add eax, WINDOW_Y + 76
     mov edx, eax
     mov r8, COLOR_DARK_TEXT
     lea rsi, [rel desktop_text_line]
     call gui_draw_string
+.text_skip_line:
     inc r15d
     xor r14d, r14d
     cmp r15d, 22
@@ -1235,8 +1400,11 @@ desktop_render_text:
     je .text_done
     lea rdi, [rel desktop_text_line]
     mov byte [rdi + r14], 0
+    cmp r15d, ebx
+    jb .text_done
     mov ecx, WINDOW_X + 24
     mov eax, r15d
+    sub eax, ebx
     imul eax, 18
     add eax, WINDOW_Y + 76
     mov edx, eax
@@ -1253,12 +1421,85 @@ desktop_render_text:
     call gui_draw_string
 
 .text_done:
+    cmp dword [rel desktop_mode], MODE_EDITOR
+    je .editor_controls
+
+    mov ecx, 48
+    mov edx, 660
+    mov r8d, 120
+    mov r9d, 32
+    mov r10, COLOR_GREEN
+    lea rsi, [rel desktop_text_edit_label]
+    call desktop_draw_button
+
+    cmp byte [rel desktop_editor_status], EDITOR_STATUS_OPEN_ERROR
+    jne .text_view_hint
+    mov ecx, 190
+    mov edx, 668
+    mov r8, COLOR_CLOSE
+    lea rsi, [rel desktop_editor_open_error]
+    call gui_draw_string
+
+.text_view_hint:
     mov ecx, WINDOW_X + 24
     mov edx, [screen_height]
     sub edx, 58
     mov r8, COLOR_DARK_TEXT
     lea rsi, [rel desktop_text_hint]
     call gui_draw_string
+    jmp .text_done_exit
+
+.editor_controls:
+    mov ecx, 48
+    mov edx, 660
+    mov r8d, 120
+    mov r9d, 32
+    mov r10, COLOR_GREEN
+    lea rsi, [rel desktop_editor_save_label]
+    call desktop_draw_button
+
+    mov ecx, 184
+    mov edx, 660
+    mov r8d, 140
+    mov r9d, 32
+    mov r10, COLOR_CLOSE
+    lea rsi, [rel desktop_editor_cancel_label]
+    call desktop_draw_button
+
+    mov ecx, 340
+    mov edx, 668
+    mov r8, COLOR_DARK_TEXT
+    mov al, [rel desktop_editor_status]
+    cmp al, EDITOR_STATUS_SAVED
+    je .editor_saved
+    cmp al, EDITOR_STATUS_FAILED
+    je .editor_failed
+    cmp al, EDITOR_STATUS_FULL
+    je .editor_full
+    jmp .editor_hint
+
+.editor_saved:
+    lea rsi, [rel desktop_editor_saved]
+    jmp .editor_status_text
+.editor_failed:
+    mov r8, COLOR_CLOSE
+    lea rsi, [rel desktop_editor_save_error]
+    jmp .editor_status_text
+.editor_full:
+    mov r8, COLOR_CLOSE
+    lea rsi, [rel desktop_editor_full]
+.editor_status_text:
+    call gui_draw_string
+
+.editor_hint:
+    mov ecx, WINDOW_X + 24
+    mov edx, [screen_height]
+    sub edx, 58
+    mov r8, COLOR_DARK_TEXT
+    lea rsi, [rel desktop_editor_hint]
+    call gui_draw_string
+
+.text_done_exit:
 
     pop rsi
     pop r15
@@ -1827,8 +2068,44 @@ desktop_handle_mouse:
     je .mouse_audio
     cmp dword [rel desktop_mode], MODE_VIDEO
     je .mouse_video
+    cmp dword [rel desktop_mode], MODE_EDITOR
+    je .mouse_editor
+    cmp dword [rel desktop_mode], MODE_TEXT
+    je .mouse_text
 
     jmp .mouse_close_check
+
+.mouse_text:
+    cmp r10d, 48
+    jb .mouse_close_check
+    cmp r10d, 168
+    jae .mouse_close_check
+    cmp r11d, 660
+    jb .mouse_close_check
+    cmp r11d, 692
+    jae .mouse_close_check
+    call desktop_enter_editor
+    jmp .mouse_done
+
+.mouse_editor:
+    cmp r11d, 660
+    jb .mouse_close_check
+    cmp r11d, 692
+    jae .mouse_close_check
+    cmp r10d, 48
+    jb .mouse_close_check
+    cmp r10d, 168
+    jb .mouse_save_editor
+    cmp r10d, 184
+    jb .mouse_close_check
+    cmp r10d, 324
+    jae .mouse_close_check
+    call desktop_cancel_editor
+    jmp .mouse_done
+
+.mouse_save_editor:
+    call desktop_save_editor
+    jmp .mouse_done
 
 .mouse_home:
     cmp r10d, 48
@@ -1973,11 +2250,82 @@ desktop_handle_key:
     je .key_audio
     cmp dword [rel desktop_mode], MODE_VIDEO
     je .key_video
+    cmp dword [rel desktop_mode], MODE_EDITOR
+    je .key_editor
+    cmp dword [rel desktop_mode], MODE_TEXT
+    je .key_text
 
     cmp al, 27
     je .key_close
     cmp al, 8
     je .key_close
+    jmp .key_done
+
+.key_text:
+    cmp al, 27
+    je .key_close
+    cmp al, 8
+    je .key_close
+    cmp al, 'e'
+    je .key_enter_editor
+    cmp al, 'E'
+    jne .key_done
+.key_enter_editor:
+    call desktop_enter_editor
+    jmp .key_done
+
+.key_editor:
+    cmp al, 0x80
+    je .key_save_editor
+    cmp al, 27
+    je .key_cancel_editor
+    cmp al, 8
+    je .key_editor_backspace
+    cmp al, 13
+    je .key_editor_newline
+    cmp al, 0x20
+    jb .key_done
+    cmp al, 0x7E
+    ja .key_done
+    jmp .key_editor_append
+
+.key_editor_newline:
+    mov al, 10
+.key_editor_append:
+    mov ecx, [rel desktop_editor_length]
+    cmp ecx, EDITOR_BUFFER_SIZE
+    jae .key_editor_full
+    lea rbx, [rel desktop_editor_buffer]
+    mov [rbx + rcx], al
+    inc ecx
+    mov [rel desktop_editor_length], ecx
+    mov byte [rel desktop_editor_status], 0
+    mov byte [rel desktop_redraw_needed], 1
+    jmp .key_done
+
+.key_editor_backspace:
+    mov ecx, [rel desktop_editor_length]
+    test ecx, ecx
+    jz .key_done
+    dec ecx
+    mov [rel desktop_editor_length], ecx
+    lea rbx, [rel desktop_editor_buffer]
+    mov byte [rbx + rcx], 0
+    mov byte [rel desktop_editor_status], 0
+    mov byte [rel desktop_redraw_needed], 1
+    jmp .key_done
+
+.key_editor_full:
+    mov byte [rel desktop_editor_status], EDITOR_STATUS_FULL
+    mov byte [rel desktop_redraw_needed], 1
+    jmp .key_done
+
+.key_save_editor:
+    call desktop_save_editor
+    jmp .key_done
+
+.key_cancel_editor:
+    call desktop_cancel_editor
     jmp .key_done
 
 .key_home:
@@ -2326,6 +2674,7 @@ desktop_open_file:
     mov eax, [rel desktop_mode]
     mov [rel desktop_return_mode], eax
 
+    mov byte [rel desktop_editor_status], 0
     mov rcx, [rel desktop_tgfs_port]
     mov edx, [rel desktop_current_id]
     mov r8, FILE_LOAD_ADDR
@@ -2389,6 +2738,8 @@ desktop_enter_terminal:
 
 desktop_close_active:
     call desktop_stop_sound
+    cmp dword [rel desktop_mode], MODE_EDITOR
+    je .close_editor
     cmp dword [rel desktop_mode], MODE_FILES
     je .close_home
     cmp dword [rel desktop_mode], MODE_TERMINAL
@@ -2398,6 +2749,10 @@ desktop_close_active:
     mov [rel desktop_mode], eax
     mov dword [rel desktop_selection], 0
     mov byte [rel desktop_redraw_needed], 1
+    ret
+
+.close_editor:
+    call desktop_cancel_editor
     ret
 
 .close_home:

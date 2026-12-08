@@ -25,6 +25,7 @@ global tgfs_find_files_by_tag
 global tgfs_list_files
 global tgfs_load_and_map_file
 global tgfs_create_file
+global tgfs_write_file
 global tgfs_rename_file
 global tgfs_delete_file
 global syscall_compatibility_layer
@@ -1358,6 +1359,193 @@ tgfs_create_file:
     ret
 
 .create_failed:
+    xor eax, eax
+    add rsp, 1072
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    stc
+    ret
+
+
+; INPUT:
+;   RCX = SATA port
+;   RDX = file ID
+;   R8  = file data
+;   R9  = file size
+; OUTPUT:
+;   RAX = 1 on success; RAX = 0 on failure; CF indicates status
+;
+; New data is written to unused sectors before the registry is committed, so
+; a failed write leaves the previous file entry intact.
+tgfs_write_file:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 1072
+
+    mov r12, rcx
+    mov r13d, edx
+    mov r14, r8
+    mov r15, r9
+
+    test r13d, r13d
+    jz .write_failed
+    test r14, r14
+    jz .write_failed
+    cmp r15, TGFS_MIN_FILE_SIZE
+    jb .write_failed
+    cmp r15, TGFS_MAX_FILE_SIZE
+    ja .write_failed
+    cmp byte [rel current_fs_type], FS_TYPE_TGFS
+    jne .write_failed
+    cmp qword [rel tgfs_disk_sectors], TGFS_DATA_START_LBA
+    jbe .write_failed
+
+    mov rcx, r12
+    call tgfs_validate_registry
+    jc .write_failed
+
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_read_registry_sector
+    jc .write_failed
+
+    mov qword [rsp + 1024], 0
+    mov r8, TGFS_DATA_START_LBA
+    xor ecx, ecx
+
+.write_scan:
+    cmp ecx, TGFS_MAX_ENTRIES
+    jae .write_scan_done
+
+    mov eax, ecx
+    shl rax, 6
+    lea rdi, [rsp + rax]
+    mov eax, [rdi + TGFS_ENTRY_ID]
+    test eax, eax
+    jz .write_next_entry
+
+    cmp eax, r13d
+    jne .write_check_end
+    mov [rsp + 1024], rdi
+
+.write_check_end:
+    mov rax, [rdi + TGFS_ENTRY_SIZE_BYTES]
+    add rax, TGFS_SECTOR_SIZE - 1
+    jc .write_failed
+    shr rax, 9
+    add rax, [rdi + TGFS_ENTRY_LBA]
+    jc .write_failed
+    cmp rax, r8
+    jbe .write_next_entry
+    mov r8, rax
+
+.write_next_entry:
+    inc ecx
+    jmp .write_scan
+
+.write_scan_done:
+    cmp qword [rsp + 1024], 0
+    je .write_failed
+
+    mov rax, r15
+    add rax, TGFS_SECTOR_SIZE - 1
+    jc .write_failed
+    shr rax, 9
+    mov [rsp + 1040], rax
+    mov [rsp + 1032], r8
+    add rax, r8
+    jc .write_failed
+    cmp rax, [rel tgfs_disk_sectors]
+    ja .write_failed
+
+    mov rcx, r14
+    mov rdx, r15
+    call tgfs_compute_checksum
+    mov [rsp + 1056], rax
+
+    mov r8, r15
+    shr r8, 9
+    mov [rsp + 1048], r8
+    test r8, r8
+    jz .write_last_sector
+
+    mov rcx, r12
+    mov rdx, [rsp + 1032]
+    mov r9, r14
+    call ahci_write_sectors
+    jc .write_failed
+
+.write_last_sector:
+    mov eax, r15d
+    and eax, TGFS_SECTOR_SIZE - 1
+    test eax, eax
+    jz .write_commit_registry
+    mov [rsp + 1064], eax
+
+    lea rdi, [rsp + TGFS_SECTOR_SIZE]
+    xor eax, eax
+    mov ecx, TGFS_SECTOR_SIZE / 8
+    rep stosq
+
+    mov rsi, r14
+    mov rax, r15
+    and rax, ~(TGFS_SECTOR_SIZE - 1)
+    add rsi, rax
+    lea rdi, [rsp + TGFS_SECTOR_SIZE]
+    mov ecx, [rsp + 1064]
+    rep movsb
+
+    mov rcx, r12
+    mov rdx, [rsp + 1032]
+    add rdx, [rsp + 1048]
+    mov r8d, 1
+    lea r9, [rsp + TGFS_SECTOR_SIZE]
+    call ahci_write_sectors
+    jc .write_failed
+
+.write_commit_registry:
+    mov rdi, [rsp + 1024]
+    mov rax, [rsp + 1032]
+    mov [rdi + TGFS_ENTRY_LBA], rax
+    mov [rdi + TGFS_ENTRY_SIZE_BYTES], r15
+    mov rax, [rsp + 1056]
+    mov [rdi + TGFS_ENTRY_CHECKSUM], rax
+    inc dword [rdi + TGFS_ENTRY_VERSION]
+    jnz .write_registry
+    mov dword [rdi + TGFS_ENTRY_VERSION], 1
+
+.write_registry:
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_write_registry_sector
+    jc .write_failed
+
+    mov [rel tgfs_last_file_size], r15
+    mov rax, [rsp + 1056]
+    mov [rel tgfs_last_file_checksum], rax
+    mov eax, 1
+    add rsp, 1072
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    clc
+    ret
+
+.write_failed:
     xor eax, eax
     add rsp, 1072
     pop r15

@@ -160,12 +160,21 @@ qemu-system-x86_64 \
   -serial stdio \
   -vga std
 
-W menedżerze plików można otwierać teksty, bitmapę i pliki WAV, a także
-tworzyć pliki tekstowe (nazwy ASCII do 15 znaków), zmieniać ich nazwy i usuwać
-je. Operacje wykonują trwałe zapisy na dysku TGFS; uruchomienie bez kopii
+W menedżerze plików można otwierać teksty i bitmapy, tworzyć pliki tekstowe
+(nazwy ASCII do 15 znaków), zmieniać ich nazwy i usuwać je. W podglądzie tekstu
+klawisz `E` otwiera prosty edytor dla plików oznaczonych jako tekst, o rozmiarze
+do 4 KiB. Edytor dopisuje tekst na końcu: `Enter` wstawia nową linię,
+`Backspace` usuwa ostatni znak, `F2` zapisuje, a `Esc` odrzuca niezapisane
+zmiany. Nie ma jeszcze kursora wstawiania, zaznaczania ani edycji większych
+plików. Zapis używa nowego obszaru danych i aktualizuje wpis TGFS dopiero po
+zapisaniu danych; stare sektory po edycji nie są obecnie odzyskiwane.
+
+Operacje wykonują trwałe zapisy na dysku TGFS; uruchomienie bez kopii
 zmodyfikuje `test-data.img`. Test dźwięku odtwarza tony 440/880 Hz przez
 emulowane urządzenie AC'97 i wybrane wyjście audio hosta (głośniki lub
-słuchawki). Film `.BMV` jest prostą, niekompresowaną animacją testową Blitrum.
+słuchawki). Pliki WAV są próbkami do sprawdzenia formatu, ale ich dekodowanie i
+odtwarzanie nie jest jeszcze zaimplementowane. Film `.BMV` jest prostą,
+niekompresowaną animacją testową Blitrum.
 
 ---
 
