@@ -263,7 +263,7 @@ acpi_checksum:
 acpi_validate_sdt:
 
     test rcx, rcx
-    jz .bad
+    jz .bad_pop
 
     push rbx
     push rdx

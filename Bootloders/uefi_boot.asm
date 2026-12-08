@@ -177,6 +177,9 @@ LOADED_IMAGE_DEVICE_HANDLE equ 0x18
 
 _start:
 
+    mov al, 'A'
+    out 0xE9, al
+
     mov [rel image_handle], rcx
     mov [rel sys_table], rdx
 
@@ -225,6 +228,9 @@ _start:
 
     test rax, rax
     jnz hang
+
+    mov al, 'B'
+    out 0xE9, al
 
     mov rbx, [rel gop_ptr]
 
@@ -345,6 +351,9 @@ _start:
 
     test rax, rax
     jnz hang
+
+    mov al, 'C'
+    out 0xE9, al
 
     mov rbx, [rel loaded_image]
 
@@ -560,6 +569,9 @@ _start:
     cmp rax, [rel kernel_size]
     jne hang
 
+    mov al, 'D'
+    out 0xE9, al
+
 
 ; ==============================================================================
 ; 14. CLOSE KERNEL FILE
@@ -731,8 +743,12 @@ _start:
 
     call qword [r11 + BS_GET_MEMORY_MAP]
 
-    cmp rax, EFI_BUFFER_TOO_SMALL
+    mov rdx, EFI_BUFFER_TOO_SMALL
+    cmp rax, rdx
     jne hang
+
+    mov al, 'E'
+    out 0xE9, al
 
 
 ; ==============================================================================
@@ -781,6 +797,9 @@ _start:
 
     test rax, rax
     jnz hang
+
+    mov al, 'F'
+    out 0xE9, al
 
 
 ; ==============================================================================
@@ -833,7 +852,8 @@ _start:
 
     jz .boot_services_exited
 
-    cmp rax, EFI_INVALID_PARAMETER
+    mov rdx, EFI_INVALID_PARAMETER
+    cmp rax, rdx
     jne hang
 
 
@@ -908,7 +928,8 @@ _start:
 
     jz .boot_services_exited
 
-    cmp rax, EFI_INVALID_PARAMETER
+    mov rdx, EFI_INVALID_PARAMETER
+    cmp rax, rdx
 
     je .retry_memory_map
 
@@ -925,6 +946,9 @@ _start:
 ; ==============================================================================
 
 .boot_services_exited:
+
+    mov al, 'G'
+    out 0xE9, al
 
     cli
 
@@ -946,6 +970,9 @@ _start:
 ; ==============================================================================
 
 hang:
+
+    mov al, '!'
+    out 0xE9, al
 
     cli
 

@@ -55,7 +55,6 @@ extern ahci_get_active_port
 extern vfs_mount_drive
 
 extern update_system_init
-extern ahs_tus_init
 
 extern multicore_init
 
@@ -109,6 +108,9 @@ GUI_WINDOW_MARGIN           equ 32
 ; =============================================================================
 
 _start:
+    mov al, 'K'
+    out 0xE9, al
+
     cli
     cld
 
@@ -133,6 +135,9 @@ _start:
 
     ; GDT
     call gdt_init
+
+    mov al, 'L'
+    out 0xE9, al
 
     ; Serial logging
     call serial_init
@@ -325,12 +330,6 @@ _start:
     call update_system_init
 
     lea rdi, [rel msg_update_ok]
-    call serial_log
-
-    ; AHS-TUS
-    call ahs_tus_init
-
-    lea rdi, [rel msg_ahs_ok]
     call serial_log
 
     ; Multicore
@@ -801,6 +800,9 @@ msg_xhci_irq_failed:
 
 msg_xhci_enable_error:
     db "xHCI INTERRUPT ENABLE ERROR", 13, 10, 0
+
+msg_xhci_irq_error:
+    db "xHCI IRQ CONFIGURATION ERROR", 13, 10, 0
 
 msg_xhci_error:
     db "xHCI INIT ERROR", 13, 10, 0

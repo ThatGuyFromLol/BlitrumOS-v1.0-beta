@@ -29,6 +29,7 @@ section .text
 global pit_init
 global pit_sleep_ms
 global pit_irq_handler
+global pit_get_ticks
 
 extern scheduler_dispatch
 extern lapic_eoi
@@ -135,6 +136,9 @@ pit_irq_handler:
     push rcx
     push rdx
 
+    ; Keep a monotonic millisecond tick counter for uptime/ticks shell commands.
+    lock inc qword [rel pit_ticks]
+
     ; -------------------------------------------------------------------------
     ; Notify scheduler.
     ;
@@ -177,6 +181,19 @@ pit_irq_handler:
     pop rax
 
     iretq
+
+
+; =============================================================================
+; pit_get_ticks
+; =============================================================================
+;
+; Returns:
+;   RAX = number of PIT ticks since pit_init()
+; =============================================================================
+
+pit_get_ticks:
+    mov rax, [rel pit_ticks]
+    ret
 
 
 ; =============================================================================
@@ -231,3 +248,10 @@ pit_sleep_ms:
     pop rbx
 
     ret
+
+
+section .bss
+
+align 8
+pit_ticks:
+    resq 1
