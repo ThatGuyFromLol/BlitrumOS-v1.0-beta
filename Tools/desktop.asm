@@ -27,6 +27,8 @@ extern ac97_play_tone
 extern ac97_stop
 extern ac97_is_playing
 
+extern bsod_test
+
 extern tgfs_create_file
 extern tgfs_rename_file
 extern tgfs_delete_file
@@ -226,6 +228,8 @@ desktop_home_video:
     db "Movie Test", 0
 desktop_home_terminal:
     db "Command Shell", 0
+desktop_home_bsod:
+    db "BSOD Test (#UD 6)", 0
 desktop_play_440:
     db "Play 440 Hz", 0
 desktop_play_880:
@@ -954,6 +958,18 @@ desktop_render_home:
     mov r10, COLOR_SELECTED
 .home_terminal_color:
     lea rsi, [rel desktop_home_terminal]
+    call desktop_draw_button
+
+    mov ecx, 48
+    mov edx, 374
+    mov r8d, 240
+    mov r9d, 40
+    mov r10, COLOR_CLOSE
+    cmp dword [rel desktop_selection], 5
+    jne .home_bsod_color
+    mov r10, COLOR_SELECTED
+.home_bsod_color:
+    lea rsi, [rel desktop_home_bsod]
     call desktop_draw_button
 
     pop rsi
@@ -1826,7 +1842,7 @@ desktop_handle_mouse:
     xor edx, edx
     mov ecx, 54
     div ecx
-    cmp eax, 5
+    cmp eax, 6
     jae .mouse_done
     mov [rel desktop_selection], eax
     call desktop_open_selected_app
@@ -1983,7 +1999,7 @@ desktop_handle_key:
 
 .key_tab:
     inc dword [rel desktop_selection]
-    cmp dword [rel desktop_selection], 5
+    cmp dword [rel desktop_selection], 6
     jb .key_redraw
     mov dword [rel desktop_selection], 0
 .key_redraw:
@@ -2206,6 +2222,10 @@ desktop_open_selected_app:
     je .open_sound
     cmp eax, 3
     je .open_video
+    cmp eax, 4
+    je .open_terminal
+    cmp eax, 5
+    je .open_bsod
     call desktop_enter_terminal
     ret
 
@@ -2229,6 +2249,14 @@ desktop_open_selected_app:
 .open_video:
     mov eax, 6
     call desktop_open_file_by_id
+    ret
+
+.open_terminal:
+    call desktop_enter_terminal
+    ret
+
+.open_bsod:
+    call bsod_test
     ret
 
 

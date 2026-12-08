@@ -20,10 +20,13 @@ section .text
 global bsod_init
 global bsod_show
 global bsod_handler
+global bsod_test
 
-extern gui_draw_to_backbuffer
+extern gui_fill_rect
 extern gui_draw_string
 extern gui_refresh_screen
+extern screen_width
+extern screen_height
 
 ; --- KOLORY BSOD ---
 BSOD_BG_COLOR       equ 0x00000000000088AA  ; Niebieski (64-bit HDR)
@@ -97,7 +100,7 @@ bsod_cr2_lbl:   db "Bad Address:      0x", 0
 bsod_stack_lbl: db "WHAT WAS ON THE STACK:", 0
 bsod_stack_hdr: db "[0x", 0
 bsod_stack_mid: db "] = 0x", 0
-bsod_footer:    db "Sorry. The OS has given up. It will restart because fuck you.", 0
+bsod_footer:    db "The system has halted. Restart the VM to continue.", 0
 bsod_footer2:   db "BlitrumOS v1.0 — Where stability goes to die.", 0
 
 ; Bufor na hex string (16 cyfr + null)
@@ -127,6 +130,13 @@ section .text
 bsod_init:
     mov byte [panic_depth], 0
     ret
+
+bsod_test:
+    ud2
+.test_halt:
+    cli
+    hlt
+    jmp .test_halt
 
 ; ==============================================================================
 ; FUNKCJA: bsod_handler
@@ -222,27 +232,13 @@ bsod_show:
     push r14
     push r15
 
-    ; --- KROK 1: Wypełnij tło niebieskim ---
+    ; --- KROK 1: Fill the screen using the active GOP dimensions. ---
     xor ecx, ecx
-.bg_y:
-    cmp ecx, 1080
-    jge .bg_done
     xor edx, edx
-.bg_x:
-    cmp edx, 1920
-    jge .bg_next_y
-    push rcx
-    push rdx
-    mov r8, BSOD_BG_COLOR
-    call gui_draw_to_backbuffer
-    pop rdx
-    pop rcx
-    inc edx
-    jmp .bg_x
-.bg_next_y:
-    inc ecx
-    jmp .bg_y
-.bg_done:
+    mov r8d, [screen_width]
+    mov r9d, [screen_height]
+    mov rsi, BSOD_BG_COLOR
+    call gui_fill_rect
 
     ; --- KROK 2: Narysuj ramkę okna ---
     mov ecx, BSOD_X
@@ -481,27 +477,13 @@ bsod_show_nested:
     push rsi
     push rdi
 
-    ; --- KROK 1: Wypełnij tło ---
+    ; --- KROK 1: Fill the screen using the active GOP dimensions. ---
     xor ecx, ecx
-.nbg_y:
-    cmp ecx, 1080
-    jge .nbg_done
     xor edx, edx
-.nbg_x:
-    cmp edx, 1920
-    jge .nbg_next_y
-    push rcx
-    push rdx
-    mov r8, 0x0000FF0000000000  ; Ciemnoczerwony
-    call gui_draw_to_backbuffer
-    pop rdx
-    pop rcx
-    inc edx
-    jmp .nbg_x
-.nbg_next_y:
-    inc ecx
-    jmp .nbg_y
-.nbg_done:
+    mov r8d, [screen_width]
+    mov r9d, [screen_height]
+    mov rsi, 0x0000FF0000000000
+    call gui_fill_rect
 
     ; --- Wypisz komunikat ---
     mov ecx, 300
@@ -525,51 +507,8 @@ bsod_show_nested:
 ; Rysuje prostokąt w kolorze ramki.
 ; ==============================================================================
 bsod_fill_rect_border:
-    push rax
-    push rbx
-    push rcx
-    push rdx
-    push r8
-    push r9
-    push r10
-    push r11
-
-    mov r10d, ecx
-    mov r11d, edx
-    add r8d, ecx
-    add r9d, edx
-
-    mov ebx, r11d
-.ry:
-    cmp ebx, r9d
-    jge .rdone
-    mov eax, r10d
-.rx:
-    cmp eax, r8d
-    jge .rnext_y
-    push rax
-    push rbx
-    mov ecx, eax
-    mov edx, ebx
-    mov r8, BSOD_BORDER_COLOR
-    call gui_draw_to_backbuffer
-    pop rbx
-    pop rax
-    inc eax
-    jmp .rx
-.rnext_y:
-    inc ebx
-    jmp .ry
-.rdone:
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdx
-    pop rcx
-    pop rbx
-    pop rax
-    ret
+    mov rsi, BSOD_BORDER_COLOR
+    jmp gui_fill_rect
 
 ; ==============================================================================
 ; FUNKCJA: bsod_num_to_hex
