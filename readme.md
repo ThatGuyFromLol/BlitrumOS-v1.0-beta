@@ -18,7 +18,7 @@ KLUCZOWE INNOWACJE:
 - System aktualizacji — hot-swap modułów przez paczki .pkg
 - Antymalware — statyczny skaner + runtime guard modułów
 - Shell tekstowy — interaktywna konsola z komendami
-- BSOD — niebieski ekran paniki z pełnymi informacjami o crashu
+- BSOD — ekran paniki po wyjątku procesora
 - Serial debug — logi przez COM1 (QEMU -serial stdio)
 - LAPIC timer — scheduler tick co 500 us, używany do liczników i uptime
 
@@ -178,6 +178,40 @@ niekompresowaną animacją testową Blitrum.
 
 ---
 
+STEROWANIE PULPITEM
+
+Mysz lub `Tab` wybiera aplikację, a `Enter` ją otwiera. Skróty `F`, `P`, `A`,
+`V` i `T` otwierają odpowiednio File Manager, Picture Test, Sound Test,
+Movie Test i Command Shell. W File Managerze `W`/`S` wybiera plik, `Enter`
+otwiera, `N` tworzy, `R` zmienia nazwę, `D` usuwa, a `Esc` wraca. W Movie
+Test `Space` wstrzymuje lub wznawia film. W Sound Test wybierz ton 440/880 Hz;
+`Space` lub przycisk Stop wycisza odtwarzanie.
+
+SPRAWDZONE NARZĘDZIA PULPITU
+
+Poniższe wyniki pochodzą z testów w QEMU na kopiach dysku TGFS. Testy
+operacji na plikach nie modyfikują oryginalnego `test-data.img`.
+
+- File Manager: listowanie, tworzenie, zmiana nazw, usuwanie i usuwanie
+  wszystkich plików przeszły testy na osobnym obrazie dysku.
+- Text Viewer: otworzył przykładowy plik tekstowy.
+- Text Editor: dopisał tekst i zapisał go; zapis został sprawdzony poza
+  emulatorem. Edytor obsługuje pliki tekstowe do 4 KiB i edycję wyłącznie na
+  końcu pliku.
+- Picture Viewer: wyświetlił przykładowy `COLOR.BMP`.
+- Movie Test: odtworzył `DEMO.BMV`; pauza zatrzymała zmianę klatek.
+- Sound Test: odtwarzanie tonu przez emulowane AC'97 w QEMU; 
+  potwierdzone, że dźwięk jest słyszalny.
+- Command Shell: sprawdzono komendy `help`, `ver`, `mem`, `uptime` i `ticks`.
+- BSOD Test: wywołał wyjątek procesora #UD i zatrzymał system. Tło ekranu
+  testowego jest czerwone, a nie niebieskie.
+
+Testy graficzne wykonano przez zrzuty ekranu QEMU; nie są pełną walidacją
+sprzętową. Sieć nie jest obecnie zaimplementowana jako użyteczny stos
+sieciowy. Odtwarzanie plików WAV również nie jest zaimplementowane.
+
+---
+
 MAPA PAMIĘCI RAM
 
 0x00000000  1 MB           IVT, BIOS, bootloader
@@ -198,8 +232,10 @@ SHELL - DOSTĘPNE KOMENDY
 help   - Lista dostępnych komend
 ver    - Wersja systemu
 clear  - Czyszczenie ekranu
-halt   - Zatrzymanie systemu
 mem    - Informacje o pamięci
+uptime - Czas pracy systemu
+ticks  - Licznik ticków timera
+halt   - Zatrzymanie systemu
 
 ---
 
@@ -260,7 +296,7 @@ UKOŃCZONE:
 - AHCI — odczyt i zapis dysków SATA
 - USB 3.0 xHCI + przerwania
 - Klawiatura + mysz (HID parser)
-- Intel HD Audio
+- Test tonów audio AC'97 w QEMU
 - HDR 64-bit GUI Engine
 - TGFS — listowanie, odczyt, tworzenie, zmiana nazw i usuwanie plików
 - Widget Manager + kursor myszy
