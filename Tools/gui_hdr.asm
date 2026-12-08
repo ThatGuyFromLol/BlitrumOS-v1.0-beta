@@ -43,6 +43,7 @@ global gui_draw_to_backbuffer
 global gui_refresh_screen
 global gui_draw_window
 global gui_draw_cursor
+global gui_cursor_forget
 
 global screen_width
 global screen_height
@@ -139,6 +140,13 @@ cursor_x_prev:
 
 cursor_y_prev:
     dq 0
+
+cursor_visible:
+    db 0
+
+align 16
+cursor_saved_pixels:
+    times 12 * 12 dq 0
 
 
 ; ==============================================================================
@@ -981,6 +989,9 @@ gui_draw_cursor:
     push rdx
     push rsi
     push rdi
+    push r9
+    push r10
+    push r11
     push r12
     push r13
     push r14
@@ -995,78 +1006,94 @@ gui_draw_cursor:
     mov r13, rdx
 
 
-    ; ==========================================================================
-    ; POPRZEDNIA POZYCJA
-    ; ==========================================================================
+    cmp byte [cursor_visible], 1
+    jne .save_cursor_background
 
     mov r14, [cursor_x_prev]
     mov r15, [cursor_y_prev]
+    lea rbx, [rel cursor_saved_pixels]
 
+    xor esi, esi
+.restore_y:
+    cmp esi, 12
+    jge .save_cursor_background
 
-    ; ==========================================================================
-    ; ERASE PREVIOUS CURSOR
-    ; ==========================================================================
+    xor edi, edi
+.restore_x:
+    cmp edi, 12
+    jge .restore_next_y
 
-    xor rsi, rsi
-
-
-.erase_y:
-
-    cmp rsi, 12
-    jge .draw_cursor
-
-    xor rdi, rdi
-
-
-.erase_x:
-
-    cmp rdi, 12
-    jge .erase_next_y
-
-
-    lea rax, [rel cursor_bitmap]
-
-    mov rbx, rsi
-    imul rbx, 12
-    add rbx, rdi
-
-    movzx eax, byte [rax + rbx]
-
-    test al, al
-    jz .erase_skip
-
-
-    push rcx
-    push rdx
-
+    mov rax, rsi
+    imul rax, 12
+    add rax, rdi
+    mov r8, [rbx + rax * 8]
 
     mov ecx, r14d
     add ecx, edi
-
     mov edx, r15d
     add edx, esi
-
-    xor r8, r8
-
     call gui_draw_to_backbuffer
 
-
-    pop rdx
-    pop rcx
-
-
-.erase_skip:
-
     inc rdi
+    jmp .restore_x
 
-    jmp .erase_x
-
-
-.erase_next_y:
-
+.restore_next_y:
     inc rsi
+    jmp .restore_y
 
-    jmp .erase_y
+.save_cursor_background:
+    mov r10, [rel gui_backbuffer]
+    test r10, r10
+    jz .cursor_done
+
+    lea rbx, [rel cursor_saved_pixels]
+    xor esi, esi
+.save_y:
+    cmp esi, 12
+    jge .draw_cursor
+
+    xor edi, edi
+.save_x:
+    cmp edi, 12
+    jge .save_next_y
+
+    mov ecx, r12d
+    add ecx, edi
+    mov edx, r13d
+    add edx, esi
+
+    mov r9d, esi
+    imul r9d, 12
+    add r9d, edi
+
+    cmp ecx, [screen_width]
+    jae .save_empty_pixel
+    cmp edx, [screen_height]
+    jae .save_empty_pixel
+
+    mov eax, edx
+    mov r11d, [screen_pps]
+    mul r11d
+    test edx, edx
+    jnz .save_empty_pixel
+
+    add eax, ecx
+    jc .save_empty_pixel
+    shl rax, 3
+    mov r8, [r10 + rax]
+    mov [rbx + r9 * 8], r8
+    jmp .save_next_x
+
+.save_empty_pixel:
+    mov qword [rbx + r9 * 8], 0
+
+.save_next_x:
+    inc rdi
+    jmp .save_x
+
+.save_next_y:
+    inc rsi
+    jmp .save_y
 
 
     ; ==========================================================================
@@ -1141,12 +1168,16 @@ gui_draw_cursor:
 
     mov [cursor_x_prev], r12
     mov [cursor_y_prev], r13
+    mov byte [cursor_visible], 1
 
 
     pop r15
     pop r14
     pop r13
     pop r12
+    pop r11
+    pop r10
+    pop r9
     pop rdi
     pop rsi
     pop rdx
@@ -1154,6 +1185,11 @@ gui_draw_cursor:
     pop rbx
     pop rax
 
+    ret
+
+
+gui_cursor_forget:
+    mov byte [cursor_visible], 0
     ret
 
 

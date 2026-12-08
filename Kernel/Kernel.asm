@@ -39,7 +39,7 @@ extern serial_log
 extern bsod_init
 
 extern hid_init
-extern shell_init
+extern desktop_init
 
 extern gui_init
 extern gui_draw_window
@@ -229,12 +229,6 @@ _start:
     ; Crash screen support
     call bsod_init
 
-    ; HID
-    call hid_init
-
-    lea rdi, [rel msg_hid_ok]
-    call serial_log
-
     ; -------------------------------------------------------------------------
     ; GUI / GOP
     ; RCX  = framebuffer
@@ -261,6 +255,12 @@ _start:
     call gui_init
 
     lea rdi, [rel msg_gui_ok]
+    call serial_log
+
+    ; HID mouse coordinates depend on the initialized framebuffer dimensions.
+    call hid_init
+
+    lea rdi, [rel msg_hid_ok]
     call serial_log
 
     ; -------------------------------------------------------------------------
@@ -394,8 +394,7 @@ _start:
     lea rdi, [rel msg_interrupts_enabled]
     call serial_log
 
-    call shell_init
-    call gui_refresh_screen
+    call desktop_init
 
     lea rdi, [rel msg_kernel_ready]
     call serial_log

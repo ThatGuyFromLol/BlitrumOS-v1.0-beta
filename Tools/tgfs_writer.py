@@ -41,6 +41,9 @@ TAG_SYSTEM      = 1 << 0   # Pliki systemowe kernela
 TAG_GUI         = 1 << 1   # Elementy interfejsu graficznego
 TAG_APPLICATION = 1 << 2   # Programy
 TAG_IMAGE       = 1 << 3   # Bitmapy graficzne
+TAG_AUDIO       = 1 << 4   # Pliki WAV
+TAG_VIDEO       = 1 << 5   # Filmy testowe Blitrum
+TAG_TEXT        = 1 << 6   # Pliki tekstowe
 TAG_FOREIGN_ELF = 1 << 16  # Format Linux ELF64
 TAG_FOREIGN_EXE = 1 << 17  # Format Windows PE/EXE
 
@@ -49,6 +52,9 @@ TAG_NAMES = {
     TAG_GUI:         "GUI",
     TAG_APPLICATION: "APP",
     TAG_IMAGE:       "IMAGE",
+    TAG_AUDIO:       "AUDIO",
+    TAG_VIDEO:       "VIDEO",
+    TAG_TEXT:        "TEXT",
     TAG_FOREIGN_ELF: "ELF64",
     TAG_FOREIGN_EXE: "PE/EXE",
 }

@@ -20,10 +20,15 @@ global gui_create_component
 global gui_render_components
 global gui_process_mouse_click
 global gui_draw_string
+global gui_fill_rect
 
 ; Importujemy niskopoziomowe funkcje rysowania z gui_hdr.asm.
 extern gui_draw_to_backbuffer
 extern gui_draw_window
+extern gui_get_backbuffer_addr
+extern screen_width
+extern screen_height
+extern screen_pps
 
 ; Definicje typów komponentów GUI
 COMP_TYPE_BACKGROUND equ 1
@@ -280,50 +285,105 @@ internal_fill_rect:
     push rbx
     push rcx
     push rdx
+    push rsi
+    push rdi
     push r8
     push r9
     push r10
     push r11
     push r12
+    push r13
+    push r14
+    push r15
 
     mov r10d, ecx
     mov r11d, edx
-    mov r12, rsi
-    add r8d, ecx
-    add r9d, edx
+    mov r12d, r8d
+    mov r13d, r9d
+    mov r14, rsi
 
-    mov ebx, r11d
-.fy:
-    cmp ebx, r9d
+    test r12d, r12d
+    jz .fdone
+    test r13d, r13d
+    jz .fdone
+
+    cmp r10d, [screen_width]
     jae .fdone
+    cmp r11d, [screen_height]
+    jae .fdone
+
+    mov eax, [screen_pps]
+    cmp eax, [screen_width]
+    jb .fdone
+
     mov eax, r10d
-.fx:
-    cmp eax, r8d
-    jae .fnext_y
-    push rax
-    push rbx
-    mov ecx, eax
-    mov edx, ebx
-    mov r8, r12
-    call gui_draw_to_backbuffer
-    pop rbx
-    pop rax
-    inc eax
-    jmp .fx
-.fnext_y:
-    inc ebx
-    jmp .fy
+    add eax, r12d
+    jc .clip_x
+    cmp eax, [screen_width]
+    jbe .x_ready
+.clip_x:
+    mov eax, [screen_width]
+.x_ready:
+    sub eax, r10d
+    mov r12d, eax
+
+    mov eax, r11d
+    add eax, r13d
+    jc .clip_y
+    cmp eax, [screen_height]
+    jbe .y_ready
+.clip_y:
+    mov eax, [screen_height]
+.y_ready:
+    sub eax, r11d
+    mov r13d, eax
+
+    call gui_get_backbuffer_addr
+    test rax, rax
+    jz .fdone
+    mov rdi, rax
+
+    mov eax, r11d
+    mov edx, [screen_pps]
+    mul edx
+    test edx, edx
+    jnz .fdone
+    add eax, r10d
+    jc .fdone
+    shl rax, 3
+    add rdi, rax
+
+    mov ebx, [screen_pps]
+    sub ebx, r12d
+    shl rbx, 3
+    mov r15d, r13d
+.fill_row:
+    mov rcx, r12
+    mov rax, r14
+    rep stosq
+    add rdi, rbx
+    dec r15d
+    jnz .fill_row
+
 .fdone:
+    pop r15
+    pop r14
+    pop r13
     pop r12
     pop r11
     pop r10
     pop r9
     pop r8
+    pop rdi
+    pop rsi
     pop rdx
     pop rcx
     pop rbx
     pop rax
     ret
+
+gui_fill_rect:
+    jmp internal_fill_rect
 
 ; ==============================================================================
 ; FUNKCJA 4: gui_draw_string

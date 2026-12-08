@@ -57,7 +57,7 @@ global scheduler_dispatch
 global scheduler_event_loop
 global scheduler_task_exit
 
-extern shell_run
+extern desktop_run
 
 
 ; ==============================================================================
@@ -1080,7 +1080,7 @@ scheduler_event_loop:
 
     hlt
     sub rsp, 8
-    call shell_run
+    call desktop_run
     add rsp, 8
 
     jmp .idle_loop

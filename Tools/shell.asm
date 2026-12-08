@@ -44,6 +44,8 @@ extern gui_draw_string
 extern gui_draw_to_backbuffer
 extern gui_refresh_screen
 extern gui_get_backbuffer_addr
+extern gui_cursor_forget
+extern desktop_return_home
 
 extern screen_width
 extern screen_height
@@ -348,6 +350,10 @@ shell_run:
 
     je .handle_backspace
 
+    cmp al, 27
+
+    je .handle_escape
+
 
     ; --------------------------------------------------------------------------
     ; Normalny znak
@@ -462,6 +468,11 @@ shell_run:
 
     call gui_refresh_screen
 
+    jmp .no_key
+
+
+.handle_escape:
+    call desktop_return_home
     jmp .no_key
 
 
@@ -1359,6 +1370,7 @@ shell_clear_screen:
     push rdi
 
 
+    call gui_cursor_forget
     call gui_get_backbuffer_addr
 
     test rax, rax

@@ -43,6 +43,7 @@ NASM="${NASM:-nasm}"
 LD="${LD:-ld.lld}"
 OBJCOPY="${OBJCOPY:-llvm-objcopy}"
 LLD_LINK="${LLD_LINK:-lld-link}"
+PYTHON3="${PYTHON3:-python3}"
 
 # =============================================================================
 # DIRECTORIES
@@ -75,6 +76,11 @@ command -v "$OBJCOPY" >/dev/null 2>&1 || {
 
 command -v "$LLD_LINK" >/dev/null 2>&1 || {
     echo "ERROR: lld-link not found: $LLD_LINK"
+    exit 1
+}
+
+command -v "$PYTHON3" >/dev/null 2>&1 || {
+    echo "ERROR: Python 3 not found: $PYTHON3"
     exit 1
 }
 
@@ -273,6 +279,10 @@ compile_elf64 \
     "Tools/audio_hca.asm" \
     "$OBJ/audio_hca.o"
 
+compile_elf64 \
+    "Tools/audio_ac97.asm" \
+    "$OBJ/audio_ac97.o"
+
 # -----------------------------------------------------------------------------
 # SHELL / BSOD
 # -----------------------------------------------------------------------------
@@ -280,6 +290,10 @@ compile_elf64 \
 compile_elf64 \
     "Tools/shell.asm" \
     "$OBJ/shell.o"
+
+compile_elf64 \
+    "Tools/desktop.asm" \
+    "$OBJ/desktop.o"
 
 compile_elf64 \
     "Tools/bosd.asm" \
@@ -349,7 +363,9 @@ echo
     "$OBJ/video_gop.o" \
     "$OBJ/simd_argb-64.o" \
     "$OBJ/audio_hca.o" \
+    "$OBJ/audio_ac97.o" \
     "$OBJ/shell.o" \
+    "$OBJ/desktop.o" \
     "$OBJ/bosd.o" \
     "$OBJ/ahs-tus.o" \
     "$OBJ/malicious_check.o" \
@@ -429,6 +445,28 @@ echo "[OK] $KERNEL_BIN"
 echo "     Size: $KERNEL_SIZE bytes"
 
 # =============================================================================
+# TGFS DESKTOP TEST DISK
+# =============================================================================
+
+echo
+echo "Creating TGFS desktop test files..."
+echo
+
+SAMPLE_DIR="$BUILD/Samples"
+TEST_DISK="$BLITRUM_DIR/test-data.img"
+
+mkdir -p "$SAMPLE_DIR"
+
+"$PYTHON3" "$ROOT/Tools/create_sample_media.py" "$SAMPLE_DIR"
+"$PYTHON3" "$ROOT/Tools/tgfs_writer.py" create "$TEST_DISK" 16
+"$PYTHON3" "$ROOT/Tools/tgfs_writer.py" add "$TEST_DISK" "$SAMPLE_DIR/README.TXT" 1 64
+"$PYTHON3" "$ROOT/Tools/tgfs_writer.py" add "$TEST_DISK" "$SAMPLE_DIR/NOTES.TXT" 2 64
+"$PYTHON3" "$ROOT/Tools/tgfs_writer.py" add "$TEST_DISK" "$SAMPLE_DIR/COLOR.BMP" 3 8
+"$PYTHON3" "$ROOT/Tools/tgfs_writer.py" add "$TEST_DISK" "$SAMPLE_DIR/TONE440.WAV" 4 16
+"$PYTHON3" "$ROOT/Tools/tgfs_writer.py" add "$TEST_DISK" "$SAMPLE_DIR/TONE880.WAV" 5 16
+"$PYTHON3" "$ROOT/Tools/tgfs_writer.py" add "$TEST_DISK" "$SAMPLE_DIR/DEMO.BMV" 6 32
+
+# =============================================================================
 # FINAL VALIDATION
 # =============================================================================
 
@@ -442,6 +480,9 @@ echo "  EFI/BOOT/BOOTX64.EFI"
 echo
 echo "Kernel:"
 echo "  Blitrum/kernel.bin"
+echo
+echo "TGFS desktop test disk:"
+echo "  Blitrum/test-data.img"
 echo
 echo "Kernel load address:"
 echo "  0x00100000"

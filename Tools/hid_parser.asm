@@ -23,12 +23,12 @@ global hid_get_mouse_x
 global hid_get_mouse_y
 global hid_get_last_key
 global hid_get_mouse_buttons
+global hid_ps2_mouse_init
+global hid_poll_ps2_mouse
 global mouse_x
 global mouse_y
 
 extern usb_pop_event
-extern gui_draw_cursor
-
 extern screen_width
 extern screen_height
 
@@ -85,6 +85,16 @@ ps2_caps_lock:
 
 ps2_caps_down:
     db 0
+
+ps2_mouse_enabled:
+    db 0
+
+ps2_mouse_packet_index:
+    db 0
+
+align 4
+ps2_mouse_packet:
+    times 4 db 0
 
 
 ; ==============================================================================
@@ -242,6 +252,10 @@ hid_init:
     mov byte [ps2_shift_state], 0
     mov byte [ps2_caps_lock], 0
     mov byte [ps2_caps_down], 0
+    mov byte [ps2_mouse_enabled], 0
+    mov byte [ps2_mouse_packet_index], 0
+
+    call hid_ps2_mouse_init
 
     pop rbx
     pop rax
@@ -490,17 +504,6 @@ hid_parse_mouse:
 
 
     ; ==========================================================================
-    ; Narysuj kursor
-    ; ==========================================================================
-
-    mov rcx, [mouse_x]
-
-    mov rdx, [mouse_y]
-
-    call gui_draw_cursor
-
-
-    ; ==========================================================================
     ; Zwróć pozycję
     ; ==========================================================================
 
@@ -568,10 +571,10 @@ hid_get_last_key:
     jz .no_key
 
     test al, 0x20
-    jnz .no_key
+    jnz .mouse_byte
 
     test al, 0xC0
-    jnz .no_key
+    jnz .discard_byte
 
     mov dx, PS2_DATA_PORT
     in al, dx
@@ -671,6 +674,16 @@ hid_get_last_key:
 .caps_lock_off:
     mov byte [ps2_caps_down], 0
 
+.mouse_byte:
+    mov dx, PS2_DATA_PORT
+    in al, dx
+    call hid_ps2_mouse_consume_byte
+    jmp .no_key
+
+.discard_byte:
+    mov dx, PS2_DATA_PORT
+    in al, dx
+
 .no_key:
     xor eax, eax
 
@@ -679,6 +692,190 @@ hid_get_last_key:
     pop rbx
 
 .done:
+    ret
+
+
+; Enables the i8042 auxiliary port and starts PS/2 mouse streaming.
+hid_ps2_mouse_init:
+
+    push rbx
+    push rcx
+    push rdx
+
+    call hid_ps2_wait_input_clear
+    test eax, eax
+    jz .init_failed
+
+    mov dx, PS2_STATUS_PORT
+    mov al, 0xA8
+    out dx, al
+
+    mov al, 0xF6
+    call hid_ps2_send_mouse_command
+    test eax, eax
+    jz .init_failed
+
+    mov al, 0xF4
+    call hid_ps2_send_mouse_command
+    test eax, eax
+    jz .init_failed
+
+    mov byte [ps2_mouse_enabled], 1
+    mov eax, 1
+    jmp .init_done
+
+.init_failed:
+    mov byte [ps2_mouse_enabled], 0
+    xor eax, eax
+
+.init_done:
+    pop rdx
+    pop rcx
+    pop rbx
+    ret
+
+
+hid_ps2_wait_input_clear:
+
+    mov ecx, 0x10000
+
+.wait_input:
+    mov dx, PS2_STATUS_PORT
+    in al, dx
+    test al, 0x02
+    jz .input_ready
+
+    dec ecx
+    jnz .wait_input
+
+    xor eax, eax
+    ret
+
+.input_ready:
+    mov eax, 1
+    ret
+
+
+; AL = PS/2 mouse command, RAX = 1 on ACK.
+hid_ps2_send_mouse_command:
+
+    push rbx
+    mov bl, al
+
+    call hid_ps2_wait_input_clear
+    test eax, eax
+    jz .send_failed
+
+    mov dx, PS2_STATUS_PORT
+    mov al, 0xD4
+    out dx, al
+
+    call hid_ps2_wait_input_clear
+    test eax, eax
+    jz .send_failed
+
+    mov dx, PS2_DATA_PORT
+    mov al, bl
+    out dx, al
+
+    mov ecx, 0x10000
+.wait_ack:
+    mov dx, PS2_STATUS_PORT
+    in al, dx
+    test al, 0x01
+    jnz .read_ack
+
+    dec ecx
+    jnz .wait_ack
+    jmp .send_failed
+
+.read_ack:
+    mov dx, PS2_DATA_PORT
+    in al, dx
+    cmp al, 0xFA
+    jne .send_failed
+
+    mov eax, 1
+    pop rbx
+    ret
+
+.send_failed:
+    xor eax, eax
+    pop rbx
+    ret
+
+
+; Polls only auxiliary bytes, leaving keyboard bytes for hid_get_last_key.
+hid_poll_ps2_mouse:
+
+    cmp byte [ps2_mouse_enabled], 1
+    jne .poll_done
+
+    push rax
+    push rcx
+    push rdx
+
+    mov ecx, 8
+.poll_byte:
+    mov dx, PS2_STATUS_PORT
+    in al, dx
+    test al, 0x01
+    jz .poll_exit
+    test al, 0x20
+    jz .poll_exit
+
+    mov dx, PS2_DATA_PORT
+    in al, dx
+    call hid_ps2_mouse_consume_byte
+
+    dec ecx
+    jnz .poll_byte
+
+.poll_exit:
+    pop rdx
+    pop rcx
+    pop rax
+
+.poll_done:
+    ret
+
+
+; AL = one byte from the PS/2 auxiliary packet stream.
+hid_ps2_mouse_consume_byte:
+
+    push rbx
+
+    mov bl, [ps2_mouse_packet_index]
+    cmp bl, 0
+    jne .mouse_packet_next
+
+    test al, 0x08
+    jz .mouse_byte_done
+    test al, 0xC0
+    jnz .mouse_byte_done
+
+    mov [ps2_mouse_packet], al
+    mov byte [ps2_mouse_packet_index], 1
+    jmp .mouse_byte_done
+
+.mouse_packet_next:
+    cmp bl, 1
+    jne .mouse_packet_y
+
+    mov [ps2_mouse_packet + 1], al
+    mov byte [ps2_mouse_packet_index], 2
+    jmp .mouse_byte_done
+
+.mouse_packet_y:
+    mov [ps2_mouse_packet + 2], al
+    mov byte [ps2_mouse_packet_index], 0
+
+    neg byte [ps2_mouse_packet + 2]
+    lea rcx, [rel ps2_mouse_packet]
+    call hid_parse_mouse
+
+.mouse_byte_done:
+    pop rbx
     ret
 
 

@@ -22,6 +22,7 @@ section .text
 global vfs_mount_drive
 global tgfs_validate_registry
 global tgfs_find_files_by_tag
+global tgfs_list_files
 global tgfs_load_and_map_file
 global syscall_compatibility_layer
 global tgfs_last_file_size
@@ -57,6 +58,9 @@ TAG_SYSTEM                equ 0x00000001
 TAG_GUI                   equ 0x00000002
 TAG_APPLICATION           equ 0x00000004
 TAG_IMAGE                 equ 0x00000008
+TAG_AUDIO                 equ 0x00000010
+TAG_VIDEO                 equ 0x00000020
+TAG_TEXT                  equ 0x00000040
 
 TAG_FOREIGN_ELF           equ 0x00010000
 TAG_FOREIGN_EXE           equ 0x00020000
@@ -971,6 +975,99 @@ tgfs_find_files_by_tag:
     pop r12
     pop rbx
 
+    stc
+    ret
+
+
+; ==============================================================================
+; TGFS LIST FILES
+;
+; INPUT:
+;   RCX = SATA port
+;   RDX = output buffer for TGFS_MAX_ENTRIES * TGFS_ENTRY_SIZE bytes
+;
+; OUTPUT:
+;   RAX = number of entries
+;   CF  = 0 on success, 1 on error
+;
+; Entries are returned compacted in their on-disk 64-byte format.
+; ==============================================================================
+
+tgfs_list_files:
+
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov r12, rcx
+    mov r13, rdx
+
+    test r13, r13
+    jz .list_failed
+
+    cmp byte [rel current_fs_type], FS_TYPE_TGFS
+    jne .list_failed
+
+    sub rsp, TGFS_SECTOR_SIZE
+    mov r15, rsp
+
+    mov rcx, r12
+    mov rdx, [rel tgfs_registry_lba]
+    mov r8, 1
+    mov r9, r15
+    call ahci_read_sectors
+
+    jc .list_failed_stack
+
+    xor ebx, ebx
+    xor r14d, r14d
+
+.list_entry:
+    cmp ebx, TGFS_MAX_ENTRIES
+    jae .list_done
+
+    mov rax, rbx
+    shl rax, 6
+    lea rsi, [r15 + rax]
+
+    cmp dword [rsi + TGFS_ENTRY_ID], 0
+    je .list_next
+
+    mov rdi, r14
+    shl rdi, 6
+    add rdi, r13
+    mov ecx, TGFS_ENTRY_SIZE / 8
+    rep movsq
+
+    inc r14d
+
+.list_next:
+    inc ebx
+    jmp .list_entry
+
+.list_done:
+    add rsp, TGFS_SECTOR_SIZE
+    mov eax, r14d
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    clc
+    ret
+
+.list_failed_stack:
+    add rsp, TGFS_SECTOR_SIZE
+
+.list_failed:
+    mov rax, -1
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     stc
     ret
 

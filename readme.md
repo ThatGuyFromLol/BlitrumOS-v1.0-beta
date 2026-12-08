@@ -111,6 +111,7 @@ bash Build.sh
 OUTPUT:
 - build/EFI/BOOT/BOOTX64.EFI — UEFI bootloader
 - build/Blitrum/kernel.bin — kernel binary
+- build/Blitrum/test-data.img — TGFS test disk with text, BMP, WAV and BMV samples
 - build/kernel.elf — ELF with symbols (for debugging)
 
 ---
@@ -130,22 +131,37 @@ Logi kernela pojawią się w terminalu (serial port).
 
 Z DYSKIEM TGFS:
 
-1. Utwórz obraz dysku TGFS:
-python3 Tools/tgfs_writer.py create disk.img 64
+`build.sh` tworzy `build/Blitrum/test-data.img` i dodaje do niego przykładowe
+pliki. Obecny sterownik AHCI wybiera pierwszy aktywny dysk SATA, dlatego dysk
+TGFS musi być podłączony przed dyskiem startowym. Katalog `build` zawiera
+`EFI/BOOT/BOOTX64.EFI` oraz `Blitrum/kernel.bin` i może być użyty przez QEMU
+jako katalogowy dysk FAT. Uruchom z katalogu repozytorium:
 
-2. Dodaj pliki (opcjonalnie):
-python3 Tools/tgfs_writer.py add disk.img gui.bin 5 2
-python3 Tools/tgfs_writer.py add disk.img update.pkg 99 1
-python3 Tools/tgfs_writer.py list disk.img
+1. Skopiuj zapisywalny plik zmiennych OVMF:
+cp /usr/share/OVMF/OVMF_VARS_4M.fd ./OVMF_VARS_4M.fd
 
-3. Uruchom w QEMU z dyskiem:
+2. Uruchom QEMU z dyskiem TGFS jako pierwszym dyskiem SATA:
 qemu-system-x86_64 \
-  -bios /usr/share/ovmf/OVMF.fd \
-  -drive format=raw,file=build/Blitrum/kernel.bin \
-  -drive format=raw,file=disk.img \
+  -machine q35,accel=tcg \
+  -audiodev pa,id=audio0 \
+  -device AC97,audiodev=audio0 \
+  -device ich9-ahci,id=ahci \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,file=OVMF_VARS_4M.fd \
+  -drive if=none,id=tgfs,format=raw,file=build/Blitrum/test-data.img \
+  -device ide-hd,drive=tgfs,bus=ahci.0 \
+  -drive if=none,id=boot,format=raw,file=fat:rw:build \
+  -device ide-hd,drive=boot,bus=ahci.1 \
+  -device qemu-xhci,id=xhci \
   -m 512M \
   -serial stdio \
   -vga std
+
+W menedżerze plików można otwierać teksty, bitmapę i pliki WAV. Test dźwięku
+odtwarza tony 440/880 Hz przez emulowane urządzenie AC'97 i wybrane wyjście
+audio hosta (głośniki lub słuchawki). Film `.BMV` jest prostą,
+niekompresowaną animacją testową Blitrum. TGFS jest w tej wersji tylko do
+odczytu.
 
 ---
 
