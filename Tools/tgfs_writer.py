@@ -10,9 +10,14 @@
 #
 # Format TGFS:
 #   Sektor 0:   MBR (zarezerwowany)
-#   Sektor 1:   Superblock (sygnatura "TGFS" + LBA rejestru tagów)
+#   Sektor 1:   Superblock (sygnatura, LBA rejestru i rozmiar dysku)
 #   Sektor 2:   Tag Registry (max 8 wpisów po 64 bajty)
 #   Sektor 3+:  Dane plików
+#
+# Format superbloku:
+#   Offset  0: Sygnatura "TGFS"  (4 bajty)
+#   Offset  4: LBA rejestru     (8 bajtów)
+#   Offset 12: Liczba sektorów  (8 bajtów)
 #
 # Format wpisu w Tag Registry (64 bajty):
 #   Offset  0: ID pliku        (4 bajty)
@@ -35,6 +40,7 @@ SUPERBLOCK_LBA  = 1
 REGISTRY_LBA    = 2
 DATA_START_LBA  = 3
 MAX_FILES       = 8
+MAX_FILE_SIZE   = 0x00200000
 
 # Tagi bitowe (zgodne z tgfs_vfs.asm)
 TAG_SYSTEM      = 1 << 0   # Pliki systemowe kernela
@@ -62,7 +68,11 @@ TAG_NAMES = {
 
 def create_disk(path, size_mb):
     """Tworzy pusty obraz dysku z inicjalnym TGFS."""
+    if size_mb < 1:
+        raise ValueError("Rozmiar dysku musi być dodatni.")
+
     size_bytes = size_mb * 1024 * 1024
+    total_sectors = size_bytes // SECTOR_SIZE
     
     with open(path, 'wb') as f:
         # Wypełnij zerami
@@ -74,9 +84,10 @@ def create_disk(path, size_mb):
         f.write(b'\x00' * SECTOR_SIZE)
         
         # Sektor 1: Superblock
-        superblock = b'TGFS'                        # Sygnatura (4 bajty)
-        superblock += struct.pack('<Q', REGISTRY_LBA)  # LBA rejestru tagów (8 bajtów)
-        superblock += b'\x00' * (SECTOR_SIZE - 12)  # Reszta zerami
+        superblock = b'TGFS'
+        superblock += struct.pack('<Q', REGISTRY_LBA)
+        superblock += struct.pack('<Q', total_sectors)
+        superblock += b'\x00' * (SECTOR_SIZE - len(superblock))
         f.seek(SUPERBLOCK_LBA * SECTOR_SIZE)
         f.write(superblock)
         
@@ -167,18 +178,44 @@ def find_free_lba(f, disk_size):
 
 def add_file(disk_path, file_path, file_id, tags):
     """Dodaje plik do dysku TGFS."""
+    if not 1 <= file_id <= 0xFFFFFFFF:
+        raise ValueError("ID pliku musi być z zakresu 1..4294967295.")
+    if not 0 <= tags <= 0xFFFFFFFF:
+        raise ValueError("Tagi muszą być 32-bitową maską bez znaku.")
+
     if not os.path.exists(file_path):
         print(f"❌ Plik nie istnieje: {file_path}")
         return
+
+    name = os.path.basename(file_path)[:15].encode('ascii').decode('ascii')
+    if not name:
+        raise ValueError("Nazwa pliku nie może być pusta.")
     
     with open(file_path, 'rb') as f:
         file_data = f.read()
     
     file_size = len(file_data)
+    if not 1 <= file_size <= MAX_FILE_SIZE:
+        raise ValueError(f"Rozmiar pliku musi wynosić 1..{MAX_FILE_SIZE} bajtów.")
+
     checksum = calc_checksum(file_data)
     disk_size = os.path.getsize(disk_path)
+    if disk_size < DATA_START_LBA * SECTOR_SIZE or disk_size % SECTOR_SIZE:
+        raise ValueError("Obraz TGFS ma nieprawidłowy rozmiar.")
+    total_sectors = disk_size // SECTOR_SIZE
     
     with open(disk_path, 'r+b') as f:
+        f.seek(SUPERBLOCK_LBA * SECTOR_SIZE)
+        superblock = f.read(20)
+        if superblock[:4] != b'TGFS':
+            raise ValueError("Nie znaleziono sygnatury TGFS.")
+        stored_sectors = struct.unpack_from('<Q', superblock, 12)[0]
+        if stored_sectors not in (0, total_sectors):
+            raise ValueError("Rozmiar w superbloku nie zgadza się z obrazem.")
+        if stored_sectors == 0:
+            f.seek(SUPERBLOCK_LBA * SECTOR_SIZE + 12)
+            f.write(struct.pack('<Q', total_sectors))
+
         entries = read_registry(f)
         
         # Sprawdź czy ID już istnieje
@@ -216,7 +253,6 @@ def add_file(disk_path, file_path, file_id, tags):
             f.write(b'\x00' * padding)
         
         # Zapisz wpis w rejestrze
-        name = os.path.basename(file_path)[:15]
         entry = {
             'id': file_id,
             'tags': tags,

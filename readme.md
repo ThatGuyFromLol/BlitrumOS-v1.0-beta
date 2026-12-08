@@ -140,7 +140,10 @@ jako katalogowy dysk FAT. Uruchom z katalogu repozytorium:
 1. Skopiuj zapisywalny plik zmiennych OVMF:
 cp /usr/share/OVMF/OVMF_VARS_4M.fd ./OVMF_VARS_4M.fd
 
-2. Uruchom QEMU z dyskiem TGFS jako pierwszym dyskiem SATA:
+2. Zachowaj czysty dysk testowy, kopiując go przed uruchomieniem:
+cp build/Blitrum/test-data.img build/Blitrum/test-data-working.img
+
+3. Uruchom QEMU z zapisywalnym dyskiem TGFS jako pierwszym dyskiem SATA:
 qemu-system-x86_64 \
   -machine q35,accel=tcg \
   -audiodev pa,id=audio0 \
@@ -148,7 +151,7 @@ qemu-system-x86_64 \
   -device ich9-ahci,id=ahci \
   -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,unit=1,file=OVMF_VARS_4M.fd \
-  -drive if=none,id=tgfs,format=raw,file=build/Blitrum/test-data.img \
+  -drive if=none,id=tgfs,format=raw,file=build/Blitrum/test-data-working.img \
   -device ide-hd,drive=tgfs,bus=ahci.0 \
   -drive if=none,id=boot,format=raw,file=fat:rw:build \
   -device ide-hd,drive=boot,bus=ahci.1 \
@@ -157,11 +160,12 @@ qemu-system-x86_64 \
   -serial stdio \
   -vga std
 
-W menedżerze plików można otwierać teksty, bitmapę i pliki WAV. Test dźwięku
-odtwarza tony 440/880 Hz przez emulowane urządzenie AC'97 i wybrane wyjście
-audio hosta (głośniki lub słuchawki). Film `.BMV` jest prostą,
-niekompresowaną animacją testową Blitrum. TGFS jest w tej wersji tylko do
-odczytu.
+W menedżerze plików można otwierać teksty, bitmapę i pliki WAV, a także
+tworzyć pliki tekstowe (nazwy ASCII do 15 znaków), zmieniać ich nazwy i usuwać
+je. Operacje wykonują trwałe zapisy na dysku TGFS; uruchomienie bez kopii
+zmodyfikuje `test-data.img`. Test dźwięku odtwarza tony 440/880 Hz przez
+emulowane urządzenie AC'97 i wybrane wyjście audio hosta (głośniki lub
+słuchawki). Film `.BMV` jest prostą, niekompresowaną animacją testową Blitrum.
 
 ---
 
@@ -244,11 +248,12 @@ UKOŃCZONE:
 - PMM — Physical Memory Manager
 - IDT — obsługa wyjątków
 - LAPIC Timer 500 us
-- AHCI — odczyt dysków SATA
+- AHCI — odczyt i zapis dysków SATA
 - USB 3.0 xHCI + przerwania
 - Klawiatura + mysz (HID parser)
 - Intel HD Audio
 - HDR 64-bit GUI Engine
+- TGFS — listowanie, odczyt, tworzenie, zmiana nazw i usuwanie plików
 - Widget Manager + kursor myszy
 - Shell tekstowy
 - BSOD — kernel panic screen

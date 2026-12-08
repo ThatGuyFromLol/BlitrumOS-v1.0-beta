@@ -24,6 +24,9 @@ global tgfs_validate_registry
 global tgfs_find_files_by_tag
 global tgfs_list_files
 global tgfs_load_and_map_file
+global tgfs_create_file
+global tgfs_rename_file
+global tgfs_delete_file
 global syscall_compatibility_layer
 global tgfs_last_file_size
 global tgfs_last_file_checksum
@@ -34,6 +37,7 @@ global tgfs_last_file_checksum
 ; ==============================================================================
 
 extern ahci_read_sectors
+extern ahci_write_sectors
 
 extern pmm_alloc_page
 extern pmm_free_page
@@ -85,12 +89,13 @@ TGFS_MAX_ENTRIES          equ 8
 ;
 ; +00  "TGFS"              4 bytes
 ; +04  registry LBA        8 bytes
-; +12  reserved
+; +12  total disk sectors  8 bytes (zero means legacy read-only volume)
 ;
 ; ==============================================================================
 
 TGFS_SB_SIGNATURE         equ 0
 TGFS_SB_REGISTRY_LBA      equ 4
+TGFS_SB_DISK_SECTORS      equ 12
 
 
 ; ==============================================================================
@@ -180,6 +185,10 @@ align 8
 tgfs_registry_lba:
     dq TGFS_REGISTRY_DEFAULT_LBA
 
+align 8
+tgfs_disk_sectors:
+    dq 0
+
 
 align 8
 
@@ -214,6 +223,7 @@ vfs_mount_drive:
     push r13
 
     mov r12, rcx
+    mov qword [rel tgfs_disk_sectors], 0
 
     ; ==========================================================================
     ; 512-byte local buffer.
@@ -274,6 +284,18 @@ vfs_mount_drive:
     ; with the data area and are rejected later by the full validator.
     mov [rel tgfs_registry_lba], rax
 
+    mov rax, [r13 + TGFS_SB_DISK_SECTORS]
+    test rax, rax
+    jz .capacity_ready
+    cmp rax, TGFS_DATA_START_LBA
+    jb .mount_failed
+    mov rdx, rax
+    shr rdx, 48
+    test rdx, rdx
+    jnz .mount_failed
+    mov [rel tgfs_disk_sectors], rax
+
+.capacity_ready:
 
     ; ==========================================================================
     ; VALIDATE REGISTRY THROUGH AHCI
@@ -314,6 +336,7 @@ vfs_mount_drive:
     mov byte [rel current_fs_type], FS_TYPE_UNKNOWN
 
     mov qword [rel tgfs_registry_lba], TGFS_REGISTRY_DEFAULT_LBA
+    mov qword [rel tgfs_disk_sectors], 0
 
     xor eax, eax
 
@@ -553,6 +576,13 @@ tgfs_validate_registry:
     test rdx, rdx
     jnz .registry_invalid_stack
 
+    mov rdx, [rel tgfs_disk_sectors]
+    test rdx, rdx
+    jz .data_end_in_capacity
+    cmp rcx, rdx
+    ja .registry_invalid_stack
+
+.data_end_in_capacity:
 
     ; ==========================================================================
     ; DATA RANGE MUST NOT TOUCH REGISTRY
@@ -1067,6 +1097,443 @@ tgfs_list_files:
     pop r14
     pop r13
     pop r12
+    pop rbx
+    stc
+    ret
+
+
+; ============================================================================
+; TGFS FILE MUTATION HELPERS
+; ============================================================================
+
+tgfs_validate_name:
+    test rcx, rcx
+    jz .name_invalid
+
+    mov rsi, rcx
+    xor eax, eax
+
+.name_loop:
+    movzx edx, byte [rsi + rax]
+    test dl, dl
+    jz .name_done
+
+    cmp eax, 15
+    jae .name_invalid
+    cmp dl, 0x20
+    jb .name_invalid
+    cmp dl, 0x7E
+    ja .name_invalid
+    cmp dl, '/'
+    je .name_invalid
+    cmp dl, 0x5C
+    je .name_invalid
+
+    inc eax
+    jmp .name_loop
+
+.name_done:
+    test eax, eax
+    jz .name_invalid
+    ret
+
+.name_invalid:
+    xor eax, eax
+    ret
+
+
+tgfs_read_registry_sector:
+    mov r9, rdx
+    mov rdx, [rel tgfs_registry_lba]
+    mov r8d, 1
+    jmp ahci_read_sectors
+
+
+tgfs_write_registry_sector:
+    mov r9, rdx
+    mov rdx, [rel tgfs_registry_lba]
+    mov r8d, 1
+    jmp ahci_write_sectors
+
+
+; INPUT:
+;   RCX = SATA port
+;   RDX = NUL-terminated name (1..15 printable ASCII bytes)
+;   R8  = file data
+;   R9  = file size
+;   R10D = file tags
+; OUTPUT:
+;   RAX = new file ID, CF=0 on success; RAX=0, CF=1 on failure
+tgfs_create_file:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 1072
+
+    mov r12, rcx
+    mov r13, rdx
+    mov r14, r8
+    mov r15, r9
+    mov ebx, r10d
+
+    cmp byte [rel current_fs_type], FS_TYPE_TGFS
+    jne .create_failed
+    cmp qword [rel tgfs_disk_sectors], TGFS_DATA_START_LBA
+    jb .create_failed
+    test r14, r14
+    jz .create_failed
+    cmp r15, TGFS_MIN_FILE_SIZE
+    jb .create_failed
+    cmp r15, TGFS_MAX_FILE_SIZE
+    ja .create_failed
+
+    mov rcx, r13
+    call tgfs_validate_name
+    test eax, eax
+    jz .create_failed
+    mov [rsp + 1048], eax
+
+    mov rcx, r12
+    call tgfs_validate_registry
+    jc .create_failed
+
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_read_registry_sector
+    jc .create_failed
+
+    mov r10d, -1
+    xor r11d, r11d
+    mov r8, TGFS_DATA_START_LBA
+    xor ecx, ecx
+
+.create_scan:
+    cmp ecx, TGFS_MAX_ENTRIES
+    jae .create_scan_done
+
+    mov eax, ecx
+    shl rax, 6
+    lea rdi, [rsp + rax]
+    mov eax, [rdi + TGFS_ENTRY_ID]
+    test eax, eax
+    jz .create_empty_slot
+
+    cmp eax, r11d
+    jbe .create_check_end
+    mov r11d, eax
+
+.create_check_end:
+    mov rax, [rdi + TGFS_ENTRY_SIZE_BYTES]
+    add rax, TGFS_SECTOR_SIZE - 1
+    jc .create_failed
+    shr rax, 9
+    add rax, [rdi + TGFS_ENTRY_LBA]
+    jc .create_failed
+    cmp rax, r8
+    jbe .create_next_slot
+    mov r8, rax
+    jmp .create_next_slot
+
+.create_empty_slot:
+    cmp r10d, -1
+    jne .create_next_slot
+    mov r10d, ecx
+
+.create_next_slot:
+    inc ecx
+    jmp .create_scan
+
+.create_scan_done:
+    cmp r10d, -1
+    je .create_failed
+    cmp r11d, 0xFFFFFFFF
+    je .create_failed
+    inc r11d
+    mov [rsp + 1056], r11d
+
+    mov rax, r15
+    add rax, TGFS_SECTOR_SIZE - 1
+    jc .create_failed
+    shr rax, 9
+    mov [rsp + 1040], rax
+    mov [rsp + 1032], r8
+    mov rdx, r8
+    add rdx, rax
+    jc .create_failed
+    cmp rdx, [rel tgfs_disk_sectors]
+    ja .create_failed
+
+    mov eax, r10d
+    shl rax, 6
+    lea rsi, [rsp + rax]
+    mov [rsp + 1024], rsi
+
+    mov rdi, rsi
+    xor eax, eax
+    mov ecx, TGFS_ENTRY_SIZE / 8
+    rep stosq
+
+    mov rsi, [rsp + 1024]
+    mov eax, [rsp + 1056]
+    mov [rsi + TGFS_ENTRY_ID], eax
+    mov [rsi + TGFS_ENTRY_TAGS], ebx
+    mov dword [rsi + TGFS_ENTRY_VERSION], 1
+    mov rax, [rsp + 1032]
+    mov [rsi + TGFS_ENTRY_LBA], rax
+    mov [rsi + TGFS_ENTRY_SIZE_BYTES], r15
+
+    mov rsi, [rsp + 1024]
+    lea rdi, [rsi + TGFS_ENTRY_NAME]
+    mov rsi, r13
+    mov ecx, [rsp + 1048]
+    rep movsb
+
+    mov rcx, r14
+    mov rdx, r15
+    call tgfs_compute_checksum
+    mov rsi, [rsp + 1024]
+    mov [rsi + TGFS_ENTRY_CHECKSUM], rax
+
+    mov r8, r15
+    shr r8, 9
+    test r8, r8
+    jz .create_last_sector
+
+    mov rcx, r12
+    mov rdx, [rsp + 1032]
+    mov r9, r14
+    call ahci_write_sectors
+    jc .create_failed
+
+.create_last_sector:
+    mov eax, r15d
+    and eax, TGFS_SECTOR_SIZE - 1
+    test eax, eax
+    jz .create_commit_registry
+    mov [rsp + 1052], eax
+
+    lea rdi, [rsp + TGFS_SECTOR_SIZE]
+    xor eax, eax
+    mov ecx, TGFS_SECTOR_SIZE / 8
+    rep stosq
+
+    mov rsi, r14
+    mov rax, r15
+    and rax, ~(TGFS_SECTOR_SIZE - 1)
+    add rsi, rax
+    lea rdi, [rsp + TGFS_SECTOR_SIZE]
+    mov ecx, [rsp + 1052]
+    rep movsb
+
+    mov rcx, r12
+    mov rdx, [rsp + 1032]
+    mov rax, r15
+    shr rax, 9
+    add rdx, rax
+    mov r8d, 1
+    lea r9, [rsp + TGFS_SECTOR_SIZE]
+    call ahci_write_sectors
+    jc .create_failed
+
+.create_commit_registry:
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_write_registry_sector
+    jc .create_failed
+
+    mov eax, [rsp + 1056]
+    add rsp, 1072
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    clc
+    ret
+
+.create_failed:
+    xor eax, eax
+    add rsp, 1072
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    stc
+    ret
+
+
+; INPUT:
+;   RCX = SATA port
+;   RDX = file ID
+;   R8  = NUL-terminated new name
+; OUTPUT:
+;   RAX = 1 on success; RAX = 0 on failure; CF indicates status
+tgfs_rename_file:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, TGFS_SECTOR_SIZE
+
+    mov r12, rcx
+    mov r13d, edx
+    mov r14, r8
+    test r13d, r13d
+    jz .rename_failed
+    cmp byte [rel current_fs_type], FS_TYPE_TGFS
+    jne .rename_failed
+
+    mov rcx, r14
+    call tgfs_validate_name
+    test eax, eax
+    jz .rename_failed
+    mov r15d, eax
+
+    mov rcx, r12
+    call tgfs_validate_registry
+    jc .rename_failed
+
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_read_registry_sector
+    jc .rename_failed
+
+    xor ebx, ebx
+.rename_find:
+    cmp ebx, TGFS_MAX_ENTRIES
+    jae .rename_failed
+    mov eax, ebx
+    shl rax, 6
+    lea rsi, [rsp + rax]
+    cmp [rsi + TGFS_ENTRY_ID], r13d
+    je .rename_found
+    inc ebx
+    jmp .rename_find
+
+.rename_found:
+    lea rdi, [rsi + TGFS_ENTRY_NAME]
+    xor eax, eax
+    mov ecx, 2
+    rep stosq
+    mov rsi, r14
+    mov eax, ebx
+    shl rax, 6
+    lea rdi, [rsp + rax + TGFS_ENTRY_NAME]
+    mov ecx, r15d
+    rep movsb
+
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_write_registry_sector
+    jc .rename_failed
+
+    mov eax, 1
+    add rsp, TGFS_SECTOR_SIZE
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    clc
+    ret
+
+.rename_failed:
+    xor eax, eax
+    add rsp, TGFS_SECTOR_SIZE
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    stc
+    ret
+
+
+; INPUT:
+;   RCX = SATA port
+;   RDX = file ID
+; OUTPUT:
+;   RAX = 1 on success; RAX = 0 on failure; CF indicates status
+tgfs_delete_file:
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    sub rsp, TGFS_SECTOR_SIZE
+
+    mov r12, rcx
+    mov r13d, edx
+    test r13d, r13d
+    jz .delete_failed
+    cmp byte [rel current_fs_type], FS_TYPE_TGFS
+    jne .delete_failed
+
+    mov rcx, r12
+    call tgfs_validate_registry
+    jc .delete_failed
+
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_read_registry_sector
+    jc .delete_failed
+
+    xor ebx, ebx
+.delete_find:
+    cmp ebx, TGFS_MAX_ENTRIES
+    jae .delete_failed
+    mov eax, ebx
+    shl rax, 6
+    lea rsi, [rsp + rax]
+    cmp [rsi + TGFS_ENTRY_ID], r13d
+    je .delete_found
+    inc ebx
+    jmp .delete_find
+
+.delete_found:
+    mov rdi, rsi
+    xor eax, eax
+    mov ecx, TGFS_ENTRY_SIZE / 8
+    rep stosq
+
+    mov rcx, r12
+    mov rdx, rsp
+    call tgfs_write_registry_sector
+    jc .delete_failed
+
+    mov eax, 1
+    add rsp, TGFS_SECTOR_SIZE
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    clc
+    ret
+
+.delete_failed:
+    xor eax, eax
+    add rsp, TGFS_SECTOR_SIZE
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
     pop rbx
     stc
     ret

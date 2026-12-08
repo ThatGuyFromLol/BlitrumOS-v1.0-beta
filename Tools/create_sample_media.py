@@ -21,7 +21,7 @@ def write_text_files(output_dir):
             "FILE MANAGER TEST\r\n"
             "This file is stored on the TGFS data disk.\r\n"
             "Use W/S to select files, Enter to open, Esc to return.\r\n"
-            "TGFS is read-only in this first desktop build.\r\n"
+            "Use N/R/D or the buttons to create, rename, and delete files.\r\n"
         ),
     }
 

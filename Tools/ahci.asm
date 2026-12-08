@@ -8,6 +8,7 @@
 ;   ahci_get_active_port
 ;   check_ahci_ports
 ;   ahci_read_sectors
+;   ahci_write_sectors
 ;
 ; API:
 ;
@@ -40,6 +41,16 @@
 ;   R8  = liczba sektorów
 ;   R9  = adres bufora
 ;
+;   RAX = 1 sukces
+;   RAX = 0 błąd
+;   CF  = 0 sukces
+;   CF  = 1 błąd
+;
+; ahci_write_sectors:
+;   RCX = numer portu SATA
+;   RDX = LBA 48-bit
+;   R8  = liczba sektorów
+;   R9  = adres bufora źródłowego
 ;   RAX = 1 sukces
 ;   RAX = 0 błąd
 ;   CF  = 0 sukces
@@ -156,6 +167,7 @@ SATA_SIG_PM       equ 0x96690101
 ; ==============================================================================
 
 ATA_READ_DMA_EXT  equ 0x25
+ATA_WRITE_DMA_EXT equ 0x35
 
 
 ; ==============================================================================
@@ -275,6 +287,7 @@ global init_ahci_controller
 global ahci_get_active_port
 global check_ahci_ports
 global ahci_read_sectors
+global ahci_write_sectors
 
 extern pci_read_config_dword
 
@@ -1124,6 +1137,15 @@ check_ahci_ports:
 ; ==============================================================================
 
 ahci_read_sectors:
+    xor r10d, r10d
+    jmp ahci_transfer_sectors
+
+
+ahci_write_sectors:
+    mov r10d, 1
+
+
+ahci_transfer_sectors:
 
     push rbx
     push rsi
@@ -1400,7 +1422,13 @@ ahci_read_sectors:
 
     mov byte [rsi + 0x00], 0x27
     mov byte [rsi + 0x01], 0x80
+    test r10d, r10d
+    jz .read_dma_command
+    mov byte [rsi + 0x02], ATA_WRITE_DMA_EXT
+    jmp .dma_command_ready
+.read_dma_command:
     mov byte [rsi + 0x02], ATA_READ_DMA_EXT
+.dma_command_ready:
     mov byte [rsi + 0x03], 0x00
 
 
@@ -1597,7 +1625,7 @@ ahci_read_sectors:
 
     jne .not_last_prdt
 
-    or r9, 0x80000000
+    or r9d, 0x80000000
 
 
 .not_last_prdt:
@@ -1696,6 +1724,10 @@ ahci_read_sectors:
     shl eax, 16
 
     or eax, 0x00000005
+    test r10d, r10d
+    jz .command_header_ready
+    or eax, 0x00000040
+.command_header_ready:
 
     mov [rdi + 0], eax
 

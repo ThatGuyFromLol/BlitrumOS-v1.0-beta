@@ -27,6 +27,10 @@ extern ac97_play_tone
 extern ac97_stop
 extern ac97_is_playing
 
+extern tgfs_create_file
+extern tgfs_rename_file
+extern tgfs_delete_file
+
 extern shell_init
 extern shell_run
 
@@ -43,6 +47,11 @@ MODE_IMAGE      equ 3
 MODE_AUDIO      equ 4
 MODE_VIDEO      equ 5
 MODE_TERMINAL   equ 6
+FILE_ACTION_CREATE equ 1
+FILE_ACTION_RENAME equ 2
+FILE_ACTION_DELETE equ 3
+FILE_OPERATION_SUCCESS equ 1
+FILE_OPERATION_FAILED equ 2
 
 TAG_APPLICATION equ 0x00000004
 TAG_IMAGE       equ 0x00000008
@@ -90,6 +99,8 @@ desktop_file_size:
     dq 0
 desktop_current_id:
     dd 0
+desktop_file_operation_id:
+    dd 0
 desktop_current_tags:
     dd 0
 desktop_redraw_needed:
@@ -105,6 +116,10 @@ desktop_video_paused:
 desktop_sound_playing:
     db 0
 desktop_sound_error:
+    db 0
+desktop_file_action:
+    db 0
+desktop_file_operation_status:
     db 0
 align 8
 desktop_previous_mouse_x:
@@ -153,7 +168,7 @@ desktop_video_title:
 desktop_home_hint:
     db "Select an app with mouse or keyboard. Bundled files are on the TGFS data disk.", 0
 desktop_files_hint:
-    db "TGFS root - read only. W/S selects, Enter opens, Esc returns.", 0
+    db "Click rows/buttons or W/S, Enter, N/R/D; Esc back", 0
 desktop_no_tgfs:
     db "TGFS test disk is not mounted.", 0
 desktop_tgfs_hint:
@@ -180,10 +195,27 @@ desktop_video_hint:
     db "Space or click the picture to pause/resume; Esc returns.", 0
 desktop_terminal_hint:
     db "Press Esc to return to the desktop.", 0
-desktop_readonly:
-    db "TGFS currently supports browse/open only; disk writes are not implemented.", 0
 desktop_error_text:
     db "Could not load file from TGFS.", 0
+desktop_file_prompt_new:
+    db "Enter file name (Enter saves, Esc cancels):", 0
+desktop_file_prompt_rename:
+    db "Enter new name (Enter saves, Esc cancels):", 0
+desktop_file_prompt_delete:
+    db "Delete selected file? Press Y to confirm or N to cancel.", 0
+desktop_file_operation_success:
+    db "File operation completed.", 0
+desktop_file_operation_error:
+    db "Operation failed: check disk, name, and available space.", 0
+desktop_file_new_label:
+    db "New", 0
+desktop_file_rename_label:
+    db "Rename", 0
+desktop_file_delete_label:
+    db "Delete", 0
+desktop_new_file_content:
+    db "Created in Blitrum OS desktop file manager.", 10
+desktop_new_file_content_size equ $ - desktop_new_file_content
 desktop_home_files:
     db "File Manager", 0
 desktop_home_picture:
@@ -216,6 +248,10 @@ desktop_files:
     resb TGFS_ENTRY_SIZE * TGFS_MAX_ENTRIES
 desktop_text_line:
     resb 80
+desktop_file_input:
+    resb 16
+desktop_file_input_length:
+    resd 1
 
 section .text
 
@@ -226,6 +262,9 @@ desktop_init:
     mov byte [rel desktop_redraw_needed], 1
     mov byte [rel desktop_sound_playing], 0
     mov byte [rel desktop_sound_error], 0
+    mov byte [rel desktop_file_action], 0
+    mov byte [rel desktop_file_operation_status], 0
+    mov dword [rel desktop_file_input_length], 0
     call ac97_init
     call desktop_refresh_file_list
     call desktop_render
@@ -392,6 +431,171 @@ desktop_refresh_file_list:
     ret
 
 .files_unavailable:
+    ret
+
+
+desktop_begin_file_create:
+    cmp byte [rel desktop_tgfs_available], 1
+    jne .begin_failed
+
+    mov byte [rel desktop_file_action], FILE_ACTION_CREATE
+    mov dword [rel desktop_file_operation_id], 0
+    mov byte [rel desktop_file_operation_status], 0
+    call desktop_clear_file_input
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+.begin_failed:
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_FAILED
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+
+desktop_begin_file_rename:
+    cmp byte [rel desktop_tgfs_available], 1
+    jne .begin_failed
+    mov eax, [rel desktop_selection]
+    cmp eax, [rel desktop_file_count]
+    jae .begin_failed
+
+    shl rax, 6
+    lea rdx, [rel desktop_files]
+    mov eax, [rdx + rax]
+    mov [rel desktop_file_operation_id], eax
+    mov byte [rel desktop_file_action], FILE_ACTION_RENAME
+    mov byte [rel desktop_file_operation_status], 0
+    call desktop_clear_file_input
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+.begin_failed:
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_FAILED
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+
+desktop_begin_file_delete:
+    cmp byte [rel desktop_tgfs_available], 1
+    jne .begin_failed
+    mov eax, [rel desktop_selection]
+    cmp eax, [rel desktop_file_count]
+    jae .begin_failed
+
+    shl rax, 6
+    lea rdx, [rel desktop_files]
+    mov eax, [rdx + rax]
+    mov [rel desktop_file_operation_id], eax
+    mov byte [rel desktop_file_action], FILE_ACTION_DELETE
+    mov byte [rel desktop_file_operation_status], 0
+    call desktop_clear_file_input
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+.begin_failed:
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_FAILED
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+
+desktop_clear_file_input:
+    mov dword [rel desktop_file_input_length], 0
+    mov byte [rel desktop_file_input], 0
+    ret
+
+
+desktop_apply_file_create:
+    mov rcx, [rel desktop_tgfs_port]
+    lea rdx, [rel desktop_file_input]
+    lea r8, [rel desktop_new_file_content]
+    mov r9d, desktop_new_file_content_size
+    mov r10d, TAG_TEXT
+    call tgfs_create_file
+    jc .operation_failed
+
+    mov [rel desktop_file_operation_id], eax
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_SUCCESS
+    jmp desktop_finish_file_operation
+
+.operation_failed:
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_FAILED
+    jmp desktop_finish_file_operation
+
+
+desktop_apply_file_rename:
+    mov rcx, [rel desktop_tgfs_port]
+    mov edx, [rel desktop_file_operation_id]
+    lea r8, [rel desktop_file_input]
+    call tgfs_rename_file
+    jc .operation_failed
+
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_SUCCESS
+    jmp desktop_finish_file_operation
+
+.operation_failed:
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_FAILED
+    jmp desktop_finish_file_operation
+
+
+desktop_apply_file_delete:
+    mov rcx, [rel desktop_tgfs_port]
+    mov edx, [rel desktop_file_operation_id]
+    call tgfs_delete_file
+    jc .operation_failed
+
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_SUCCESS
+    jmp desktop_finish_file_operation
+
+.operation_failed:
+    mov byte [rel desktop_file_operation_status], FILE_OPERATION_FAILED
+    jmp desktop_finish_file_operation
+
+
+desktop_finish_file_operation:
+    mov byte [rel desktop_file_action], 0
+    call desktop_clear_file_input
+    call desktop_refresh_file_list
+    mov eax, [rel desktop_file_operation_id]
+    call desktop_select_file_id
+    mov byte [rel desktop_redraw_needed], 1
+    ret
+
+
+desktop_select_file_id:
+    test eax, eax
+    jz .select_clamp
+    mov edx, eax
+    xor ecx, ecx
+
+.select_find:
+    cmp ecx, [rel desktop_file_count]
+    jae .select_clamp
+    mov eax, ecx
+    shl rax, 6
+    lea rsi, [rel desktop_files]
+    cmp [rsi + rax], edx
+    je .select_found
+    inc ecx
+    jmp .select_find
+
+.select_found:
+    mov [rel desktop_selection], ecx
+    ret
+
+.select_clamp:
+    mov eax, [rel desktop_file_count]
+    test eax, eax
+    jnz .select_check_index
+    mov dword [rel desktop_selection], 0
+    ret
+
+.select_check_index:
+    mov ecx, [rel desktop_selection]
+    cmp ecx, eax
+    jb .select_done
+    dec eax
+    mov [rel desktop_selection], eax
+
+.select_done:
     ret
 
 
@@ -807,13 +1011,13 @@ desktop_render_files:
     mov r8, COLOR_DARK_TEXT
     lea rsi, [rel desktop_empty_files]
     call gui_draw_string
-    jmp .files_done
+    jmp .files_controls
 
 .files_loop_start:
     xor r12d, r12d
 .files_loop:
     cmp r12d, [rel desktop_file_count]
-    jae .files_done
+    jae .files_controls
 
     mov eax, r12d
     shl rax, 6
@@ -837,6 +1041,91 @@ desktop_render_files:
 
     inc r12d
     jmp .files_loop
+
+.files_controls:
+    mov ecx, 48
+    mov edx, 350
+    mov r8d, 88
+    mov r9d, 32
+    mov r10, COLOR_GREEN
+    lea rsi, [rel desktop_file_new_label]
+    call desktop_draw_button
+
+    mov ecx, 150
+    mov edx, 350
+    mov r8d, 104
+    mov r9d, 32
+    mov r10, COLOR_YELLOW
+    lea rsi, [rel desktop_file_rename_label]
+    call desktop_draw_button
+
+    mov ecx, 272
+    mov edx, 350
+    mov r8d, 100
+    mov r9d, 32
+    mov r10, COLOR_CLOSE
+    lea rsi, [rel desktop_file_delete_label]
+    call desktop_draw_button
+
+    cmp byte [rel desktop_file_operation_status], FILE_OPERATION_SUCCESS
+    je .files_operation_success
+    cmp byte [rel desktop_file_operation_status], FILE_OPERATION_FAILED
+    je .files_operation_error
+    jmp .files_action_prompt
+
+.files_operation_success:
+    mov ecx, WINDOW_X + 24
+    mov edx, 396
+    mov r8, COLOR_GREEN
+    lea rsi, [rel desktop_file_operation_success]
+    call gui_draw_string
+    jmp .files_action_prompt
+
+.files_operation_error:
+    mov ecx, WINDOW_X + 24
+    mov edx, 396
+    mov r8, COLOR_CLOSE
+    lea rsi, [rel desktop_file_operation_error]
+    call gui_draw_string
+
+.files_action_prompt:
+    cmp byte [rel desktop_file_action], FILE_ACTION_CREATE
+    je .files_prompt_new
+    cmp byte [rel desktop_file_action], FILE_ACTION_RENAME
+    je .files_prompt_rename
+    cmp byte [rel desktop_file_action], FILE_ACTION_DELETE
+    je .files_prompt_delete
+    jmp .files_done
+
+.files_prompt_new:
+    mov ecx, WINDOW_X + 24
+    mov edx, 430
+    mov r8, COLOR_DARK_TEXT
+    lea rsi, [rel desktop_file_prompt_new]
+    call gui_draw_string
+    jmp .files_draw_input
+
+.files_prompt_rename:
+    mov ecx, WINDOW_X + 24
+    mov edx, 430
+    mov r8, COLOR_DARK_TEXT
+    lea rsi, [rel desktop_file_prompt_rename]
+    call gui_draw_string
+
+.files_draw_input:
+    mov ecx, WINDOW_X + 24
+    mov edx, 454
+    mov r8, COLOR_DARK_TEXT
+    lea rsi, [rel desktop_file_input]
+    call gui_draw_string
+    jmp .files_done
+
+.files_prompt_delete:
+    mov ecx, WINDOW_X + 24
+    mov edx, 430
+    mov r8, COLOR_CLOSE
+    lea rsi, [rel desktop_file_prompt_delete]
+    call gui_draw_string
 
 .files_done:
     pop rsi
@@ -1544,6 +1833,41 @@ desktop_handle_mouse:
     jmp .mouse_done
 
 .mouse_files:
+    cmp byte [rel desktop_file_action], 0
+    jne .mouse_file_modal
+    cmp r11d, 350
+    jb .mouse_file_rows
+    cmp r11d, 382
+    jae .mouse_file_rows
+    cmp r10d, 48
+    jb .mouse_done
+    cmp r10d, 136
+    jb .mouse_new_file
+    cmp r10d, 150
+    jb .mouse_done
+    cmp r10d, 254
+    jb .mouse_rename_file
+    cmp r10d, 272
+    jb .mouse_done
+    cmp r10d, 372
+    jae .mouse_done
+    call desktop_begin_file_delete
+    jmp .mouse_done
+
+.mouse_new_file:
+    call desktop_begin_file_create
+    jmp .mouse_done
+
+.mouse_rename_file:
+    call desktop_begin_file_rename
+    jmp .mouse_done
+
+.mouse_file_modal:
+    cmp r11d, WINDOW_Y + 72
+    jae .mouse_done
+    jmp .mouse_close_check
+
+.mouse_file_rows:
     cmp r10d, WINDOW_X + 24
     jb .mouse_close_check
     cmp r11d, WINDOW_Y + 72
@@ -1697,6 +2021,8 @@ desktop_handle_key:
     jmp .key_done
 
 .key_files:
+    cmp byte [rel desktop_file_action], 0
+    jne .key_file_action
     cmp al, 27
     je .key_close
     cmp al, 8
@@ -1711,6 +2037,12 @@ desktop_handle_key:
     je .key_file_down
     cmp al, 'j'
     je .key_file_down
+    cmp al, 'n'
+    je .key_begin_file_create
+    cmp al, 'r'
+    je .key_begin_file_rename
+    cmp al, 'd'
+    je .key_begin_file_delete
     jmp .key_done
 
 .key_file_up:
@@ -1731,6 +2063,87 @@ desktop_handle_key:
 
 .key_open_file:
     call desktop_open_file
+    jmp .key_done
+
+.key_begin_file_create:
+    call desktop_begin_file_create
+    jmp .key_done
+
+.key_begin_file_rename:
+    call desktop_begin_file_rename
+    jmp .key_done
+
+.key_begin_file_delete:
+    call desktop_begin_file_delete
+    jmp .key_done
+
+.key_file_action:
+    cmp byte [rel desktop_file_action], FILE_ACTION_DELETE
+    je .key_file_delete_confirm
+    cmp al, 27
+    je .key_cancel_file_action
+    cmp al, 8
+    je .key_file_backspace
+    cmp al, 13
+    je .key_commit_file_action
+    cmp al, 0x20
+    jb .key_done
+    cmp al, 0x7E
+    ja .key_done
+    cmp al, '/'
+    je .key_done
+    cmp al, 0x5C
+    je .key_done
+    mov ecx, [rel desktop_file_input_length]
+    cmp ecx, 15
+    jae .key_done
+    lea rbx, [rel desktop_file_input]
+    mov [rbx + rcx], al
+    inc ecx
+    mov byte [rbx + rcx], 0
+    mov [rel desktop_file_input_length], ecx
+    mov byte [rel desktop_redraw_needed], 1
+    jmp .key_done
+
+.key_file_backspace:
+    mov ecx, [rel desktop_file_input_length]
+    test ecx, ecx
+    jz .key_done
+    dec ecx
+    mov [rel desktop_file_input_length], ecx
+    lea rbx, [rel desktop_file_input]
+    mov byte [rbx + rcx], 0
+    mov byte [rel desktop_redraw_needed], 1
+    jmp .key_done
+
+.key_commit_file_action:
+    cmp dword [rel desktop_file_input_length], 0
+    je .key_done
+    cmp byte [rel desktop_file_action], FILE_ACTION_CREATE
+    je .key_commit_file_create
+    call desktop_apply_file_rename
+    jmp .key_done
+
+.key_commit_file_create:
+    call desktop_apply_file_create
+    jmp .key_done
+
+.key_file_delete_confirm:
+    cmp al, 'y'
+    je .key_commit_file_delete
+    cmp al, 'n'
+    je .key_cancel_file_action
+    cmp al, 27
+    je .key_cancel_file_action
+    jmp .key_done
+
+.key_commit_file_delete:
+    call desktop_apply_file_delete
+    jmp .key_done
+
+.key_cancel_file_action:
+    mov byte [rel desktop_file_action], 0
+    mov byte [rel desktop_redraw_needed], 1
     jmp .key_done
 
 .key_audio:
