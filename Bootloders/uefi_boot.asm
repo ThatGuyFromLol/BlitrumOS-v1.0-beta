@@ -92,6 +92,7 @@ EFI_ALLOCATE_ANY_PAGES   equ 0
 EFI_ALLOCATE_MAX_ADDRESS equ 1
 EFI_ALLOCATE_ADDRESS     equ 2
 
+EFI_LOADER_CODE equ 1
 EFI_LOADER_DATA equ 4
 
 EFI_FILE_MODE_READ equ 1
@@ -190,7 +191,6 @@ _start:
     ;   [RSP+0x20] = argument 5
 
     sub rsp, 0x40
-
 
 ; ==============================================================================
 ; 1. BOOT SERVICES
@@ -576,6 +576,33 @@ _start:
 
     mov qword [rel kernel_file], 0
 
+
+; ============================================================================
+; Reserve an executable SIPI trampoline page below 1 MiB.
+; Failure is non-fatal; the kernel will keep running on the BSP only.
+; ============================================================================
+
+    mov qword [rel ap_trampoline_address], 0x000FFFFF
+    mov r11, [rel boot_services]
+    mov rcx, EFI_ALLOCATE_MAX_ADDRESS
+    mov rdx, EFI_LOADER_DATA
+    mov r8, 1
+    lea r9, [rel ap_trampoline_address]
+    call qword [r11 + BS_ALLOCATE_PAGES]
+
+    test rax, rax
+    jnz trampoline_alloc_failed
+
+    mov rax, [rel ap_trampoline_address]
+    cmp rax, 0x00100000
+    jae trampoline_alloc_failed
+    test rax, 0xFFF
+    jz trampoline_alloc_done
+
+trampoline_alloc_failed:
+    mov qword [rel ap_trampoline_address], 0
+
+trampoline_alloc_done:
 
 ; ==============================================================================
 ; 15. FIND ACPI RSDP
@@ -1052,6 +1079,9 @@ kernel_size:
 kernel_pages:
     dq 0
 
+ap_trampoline_address:
+    dq 0
+
 kernel_read_size:
     dq 0
 
@@ -1115,6 +1145,9 @@ boot_info:
     dd 0
 
     ; +0x40 ACPI RSDP pointer
+    dq 0
+
+    ; +0x48 executable SIPI trampoline page (0 means unavailable)
     dq 0
 
 

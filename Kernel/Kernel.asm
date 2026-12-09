@@ -93,6 +93,7 @@ BOOTINFO_MEMMAP_DESC_SIZE   equ 0x30
 BOOTINFO_MEMMAP_DESC_VER    equ 0x38
 
 BOOTINFO_ACPI_RSDP          equ 0x40
+BOOTINFO_AP_TRAMPOLINE      equ 0x48
 
 DEFAULT_SCHEDULER_TICK_US    equ 500
 
@@ -328,6 +329,8 @@ _start:
     call serial_log
 
     ; Multicore
+    mov rbx, [rel boot_info_ptr]
+    mov rcx, [rbx + BOOTINFO_AP_TRAMPOLINE]
     call multicore_init
 
     lea rdi, [rel msg_multicore_ok]
