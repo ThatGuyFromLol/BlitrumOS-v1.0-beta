@@ -856,13 +856,25 @@ scheduler_dispatch:
 
 .return_current_saved:
 
+    ; Zachowaj bieżącą ramkę na wypadek pustego wpisu w tabeli.
+    mov rdx, rsp
+
     mov eax, [rel current_task_id]
 
     mov rsp, [rel task_rsp_table + rax * 8]
 
     test rsp, rsp
 
-    jz .no_ready
+    jnz .return_current_saved_valid
+
+    ; Nie zostawiaj RSP=0. Wracamy do ramki wejściowej dispatchera,
+    ; a .no_ready wybierze bezpieczny stos kernela, jeśli to konieczne.
+    mov rsp, rdx
+
+    jmp .no_ready
+
+
+.return_current_saved_valid:
 
     ; ==========================================================================
     ; RESTORE GPR
@@ -897,34 +909,48 @@ scheduler_dispatch:
     inc qword [rel scheduler_idle_count]
 
     ; ==========================================================================
-    ; Sprawdź ponownie aktualny task.
+    ; Nie wolno wracać do taska, który właśnie zakończył działanie.
+    ;
+    ; Jeśli bieżący task to kernel, ramka przerwania znajduje się nadal
+    ; na jego stosie. Możemy przywrócić bieżący kontekst.
+    ;
+    ; Jeśli bieżący task jest taskiem użytkownika/systemowym, przywracamy
+    ; ostatni zapisany kontekst kernela. Dzięki temu nie wracamy na stos
+    ; taska, który mógł już zostać zakończony.
     ; ==========================================================================
 
     mov eax, [rel current_task_id]
 
-    bt [rel system_ready_mask], rax
+    test eax, eax
+    jz .no_ready_kernel_current
 
-    jc .return_current
+    ; Bieżący task != 0: pobierz zapisany kontekst taska kernelowego.
+    mov rsp, [rel task_rsp_table + KERNEL_TASK_ID * 8]
 
-    ; ==========================================================================
-    ; Kernel jest awaryjnym fallbackiem.
-    ;
-    ; Nie uruchamiamy iretq do nieistniejącego kontekstu.
-    ; ==========================================================================
+    test rsp, rsp
+    jz scheduler_fatal
 
     mov dword [rel current_task_id], KERNEL_TASK_ID
 
-    mov qword [rel system_ready_mask], 1
+    ; Kernel jest awaryjnym taskiem schedulera.
+    lock bts qword [rel system_ready_mask], KERNEL_TASK_ID
 
-    ; ==========================================================================
-    ; Nie mamy zapisanego kontekstu kernela.
-    ;
-    ; Dispatcher został wywołany z kernela, więc jego aktualna ramka
-    ; znajduje się nadal na stosie.
-    ;
-    ; Przywracamy właśnie ten kontekst.
-    ; ==========================================================================
+    jmp .no_ready_restore
 
+
+.no_ready_kernel_current:
+
+    ; Już jesteśmy na stosie kernela. Używamy bieżącej ramki przerwania,
+    ; ponieważ wpis task_rsp_table[0] mógł zostać wyzerowany w dispatcherze.
+    mov dword [rel current_task_id], KERNEL_TASK_ID
+
+    lock bts qword [rel system_ready_mask], KERNEL_TASK_ID
+
+
+.no_ready_restore:
+
+    ; RSP wskazuje na pełny zapisany kontekst:
+    ; R15..RAX, RIP, CS, RFLAGS.
     pop r15
     pop r14
     pop r13
@@ -951,22 +977,8 @@ scheduler_dispatch:
 
 .return_current:
 
-    mov eax, [rel current_task_id]
-
-    mov rsp, [rel task_rsp_table + rax * 8]
-
-    test rsp, rsp
-
-    jnz .return_current_saved
-
-    ; ==========================================================================
-    ; Brak zapisanego kontekstu.
-    ;
-    ; W normalnym przypadku kernel zostanie zapisany przez dispatcher
-    ; przed próbą przełączenia.
-    ; ==========================================================================
-
-    jmp .no_ready
+    ; Wspólna ścieżka sprawdza tabelę, zachowując ramkę wejściową.
+    jmp .return_current_saved
 
 
 ; ==============================================================================
