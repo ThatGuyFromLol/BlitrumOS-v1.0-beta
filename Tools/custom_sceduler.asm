@@ -1,9 +1,16 @@
+
 ; ==============================================================================
 ; BLITRUM OS - BME-QD CUSTOM SCHEDULER
 ; ==============================================================================
 ; x86-64 / NASM
 ;
 ; BME-QD = Bit-Matrix Event-Driven Quantum Dispatcher
+;
+; ETAP 1:
+;   - zachowanie dotychczasowego API;
+;   - naprawa przełączania kontekstu;
+;   - zachowanie istniejącego modelu READY MASK;
+;   - przygotowanie fundamentu pod dalszą rozbudowę SMP.
 ;
 ; ARCHITEKTURA:
 ;
@@ -37,8 +44,13 @@
 ; WAŻNE:
 ;
 ;   PIT NIE jest timerem schedulera.
-;
 ;   Scheduler korzysta wyłącznie z LAPIC Timer.
+;
+; UWAGA SMP:
+;
+;   Ta wersja nadal używa globalnego stanu schedulera.
+;   Nie wolno jeszcze uruchamiać scheduler_dispatch równocześnie
+;   na wielu rdzeniach. Zostanie to zmienione w kolejnym etapie.
 ;
 ; ==============================================================================
 
@@ -56,6 +68,11 @@ global scheduler_yield
 global scheduler_dispatch
 global scheduler_event_loop
 global scheduler_task_exit
+
+
+; ==============================================================================
+; EXTERNAL
+; ==============================================================================
 
 extern desktop_run
 
@@ -75,23 +92,23 @@ INITIAL_RFLAGS          equ 0x202
 ; TASK CONTEXT
 ; ==============================================================================
 ;
-; Każdy zapisany kontekst ma postać:
+; Rzeczywisty układ stosu po wykonaniu PUSH GPR:
 ;
-;   +000  RAX
-;   +008  RBX
-;   +016  RCX
-;   +024  RDX
-;   +032  RSI
-;   +040  RDI
-;   +048  RBP
+;   +000  R15
+;   +008  R14
+;   +016  R13
+;   +024  R12
+;   +032  R11
+;   +040  R10
+;   +048  R9
 ;   +056  R8
-;   +064  R9
-;   +072  R10
-;   +080  R11
-;   +088  R12
-;   +096  R13
-;   +104  R14
-;   +112  R15
+;   +064  RBP
+;   +072  RDI
+;   +080  RSI
+;   +088  RDX
+;   +096  RCX
+;   +104  RBX
+;   +112  RAX
 ;
 ;   +120  RIP
 ;   +128  CS
@@ -132,7 +149,6 @@ align 8
 ; ==============================================================================
 
 task_rsp_table:
-
     times MAX_TASKS dq 0
 
 
@@ -145,8 +161,9 @@ task_rsp_table:
 ; bit 63 = task 63
 ; ==============================================================================
 
-system_ready_mask:
+align 8
 
+system_ready_mask:
     dq 0
 
 
@@ -157,7 +174,6 @@ system_ready_mask:
 align 4
 
 current_task_id:
-
     dd KERNEL_TASK_ID
 
 
@@ -168,19 +184,15 @@ current_task_id:
 align 8
 
 scheduler_tick_count:
-
     dq 0
 
 scheduler_switch_count:
-
     dq 0
 
 scheduler_idle_count:
-
     dq 0
 
 scheduler_invalid_task_count:
-
     dq 0
 
 
@@ -207,7 +219,6 @@ scheduler_init:
 
     cli
 
-
     ; ==========================================================================
     ; WYCZYŚĆ TABELĘ KONTEKSTÓW
     ; ==========================================================================
@@ -220,7 +231,6 @@ scheduler_init:
 
     rep stosq
 
-
     ; ==========================================================================
     ; KERNEL TASK
     ;
@@ -231,7 +241,6 @@ scheduler_init:
 
     mov dword [rel current_task_id], KERNEL_TASK_ID
 
-
     ; ==========================================================================
     ; STATYSTYKI
     ; ==========================================================================
@@ -240,7 +249,6 @@ scheduler_init:
     mov qword [rel scheduler_switch_count], 0
     mov qword [rel scheduler_idle_count], 0
     mov qword [rel scheduler_invalid_task_count], 0
-
 
     ret
 
@@ -269,7 +277,6 @@ scheduler_create_task:
     push rsi
     push r8
 
-
     ; ==========================================================================
     ; VALIDATE ENTRY
     ; ==========================================================================
@@ -277,7 +284,6 @@ scheduler_create_task:
     test rcx, rcx
 
     jz .invalid
-
 
     ; ==========================================================================
     ; VALIDATE STACK
@@ -287,7 +293,6 @@ scheduler_create_task:
 
     jz .invalid
 
-
     ; ==========================================================================
     ; FIND FREE SLOT
     ;
@@ -296,30 +301,25 @@ scheduler_create_task:
 
     mov edi, 1
 
-
 .find_slot:
 
     cmp edi, MAX_TASKS
 
     jae .no_slot
 
-
     cmp qword [rel task_rsp_table + rdi * 8], 0
 
     je .slot_found
 
-
     inc edi
 
     jmp .find_slot
-
 
 .no_slot:
 
     mov rax, -1
 
     jmp .done
-
 
 .invalid:
 
@@ -336,13 +336,11 @@ scheduler_create_task:
 
     mov rbx, rdi
 
-
     ; ==========================================================================
     ; ZAPISZ ENTRY
     ; ==========================================================================
 
     mov rsi, rcx
-
 
     ; ==========================================================================
     ; ZACHOWAJ TOP STACK
@@ -350,13 +348,11 @@ scheduler_create_task:
 
     mov r8, rdx
 
-
     ; ==========================================================================
     ; ALIGN 16
     ; ==========================================================================
 
     and rdx, -16
-
 
     ; ==========================================================================
     ; ZAREZERWUJ KONTEKST
@@ -369,7 +365,6 @@ scheduler_create_task:
 
     sub rdx, TASK_STACK_RESERVE
 
-
     ; ==========================================================================
     ; SPRAWDZENIE UNDERFLOW / WRAP
     ; ==========================================================================
@@ -377,7 +372,6 @@ scheduler_create_task:
     cmp rdx, r8
 
     jae .invalid_stack
-
 
     ; ==========================================================================
     ; WYZERUJ KONTEKST
@@ -391,20 +385,17 @@ scheduler_create_task:
 
     rep stosq
 
-
     ; ==========================================================================
     ; RIP
     ; ==========================================================================
 
     mov [rdx + 120], rsi
 
-
     ; ==========================================================================
     ; CS
     ; ==========================================================================
 
     mov qword [rdx + 128], KERNEL_CODE_SELECTOR
-
 
     ; ==========================================================================
     ; RFLAGS
@@ -414,7 +405,6 @@ scheduler_create_task:
     ; ==========================================================================
 
     mov qword [rdx + 136], INITIAL_RFLAGS
-
 
     ; ==========================================================================
     ; RETURN ADDRESS
@@ -430,20 +420,17 @@ scheduler_create_task:
 
     mov [rdx + 144], rsi
 
-
     ; ==========================================================================
     ; ZAPISZ RSP
     ; ==========================================================================
 
     mov [rel task_rsp_table + rbx * 8], rdx
 
-
     ; ==========================================================================
     ; READY
     ; ==========================================================================
 
     lock bts [rel system_ready_mask], rbx
-
 
     ; ==========================================================================
     ; RETURN ID
@@ -504,7 +491,6 @@ scheduler_trigger_event:
 
     jae .done
 
-
     ; ==========================================================================
     ; TASK MUSI POSIADAĆ KONTEKST
     ;
@@ -517,16 +503,13 @@ scheduler_trigger_event:
 
     jz .set_ready
 
-
     cmp qword [rel task_rsp_table + rcx * 8], 0
 
     je .done
 
-
 .set_ready:
 
     lock bts [rel system_ready_mask], rcx
-
 
 .done:
 
@@ -574,7 +557,6 @@ scheduler_yield:
 
 scheduler_dispatch:
 
-
     ; ==========================================================================
     ; SAVE GPR
     ; ==========================================================================
@@ -596,20 +578,17 @@ scheduler_dispatch:
     push r14
     push r15
 
-
     ; ==========================================================================
     ; TICK
     ; ==========================================================================
 
     inc qword [rel scheduler_tick_count]
 
-
     ; ==========================================================================
     ; CURRENT TASK
     ; ==========================================================================
 
     mov eax, [rel current_task_id]
-
 
     ; ==========================================================================
     ; CURRENT TASK MUSI BYĆ W ZAKRESIE
@@ -623,9 +602,7 @@ scheduler_dispatch:
 
     xor eax, eax
 
-
 .current_id_valid:
-
 
     ; ==========================================================================
     ; SPRAWDŹ READY
@@ -634,7 +611,6 @@ scheduler_dispatch:
     bt [rel system_ready_mask], rax
 
     jc .save_current
-
 
     ; ==========================================================================
     ; CURRENT TASK NIE JEST READY
@@ -668,7 +644,6 @@ scheduler_dispatch:
 
     jz .no_ready
 
-
     ; ==========================================================================
     ; START OD TASKA PO CURRENT
     ; ==========================================================================
@@ -697,7 +672,6 @@ scheduler_dispatch:
     bt rdx, rcx
 
     jc .candidate
-
 
     ; ==========================================================================
     ; NEXT
@@ -737,7 +711,6 @@ scheduler_dispatch:
 
     jnz .switch_task
 
-
     ; ==========================================================================
     ; READY BIT BEZ KONTEKSTU
     ;
@@ -749,7 +722,6 @@ scheduler_dispatch:
     test ecx, ecx
 
     jz .candidate_kernel_without_saved_context
-
 
     lock btr [rel system_ready_mask], rcx
 
@@ -786,7 +758,6 @@ scheduler_dispatch:
 
     je .return_current
 
-
     ; ==========================================================================
     ; Jeżeli obecny task nie jest kernelem, spróbuj znaleźć jego kontekst.
     ; ==========================================================================
@@ -807,6 +778,21 @@ scheduler_dispatch:
 .switch_task:
 
     ; ==========================================================================
+    ; KRYTYCZNA NAPRAWA:
+    ;
+    ; RAX zawiera RSP wybranego taska.
+    ;
+    ; Nie wolno nadpisać RAX identyfikatorem aktualnego taska,
+    ; zanim zachowamy adres stosu.
+    ;
+    ; R9 jest bezpieczne jako tymczasowy rejestr:
+    ; wszystkie rejestry bieżącego taska są już zapisane na jego stosie,
+    ; a rejestry nowego taska zostaną odtworzone z jego kontekstu.
+    ; ==========================================================================
+
+    mov r9, rax
+
+    ; ==========================================================================
     ; Nie zwiększaj licznika, jeśli wybieramy ten sam task.
     ; ==========================================================================
 
@@ -816,13 +802,11 @@ scheduler_dispatch:
 
     je .return_current_saved
 
-
     ; ==========================================================================
     ; UPDATE CURRENT
     ; ==========================================================================
 
     mov [rel current_task_id], ecx
-
 
     ; ==========================================================================
     ; STATYSTYKA
@@ -830,13 +814,13 @@ scheduler_dispatch:
 
     inc qword [rel scheduler_switch_count]
 
-
     ; ==========================================================================
     ; LOAD RSP
+    ;
+    ; R9 zawiera zachowany adres stosu wybranego taska.
     ; ==========================================================================
 
-    mov rsp, rax
-
+    mov rsp, r9
 
     ; ==========================================================================
     ; RESTORE GPR
@@ -858,7 +842,6 @@ scheduler_dispatch:
     pop rcx
     pop rbx
     pop rax
-
 
     ; ==========================================================================
     ; RETURN
@@ -881,7 +864,6 @@ scheduler_dispatch:
 
     jz .no_ready
 
-
     ; ==========================================================================
     ; RESTORE GPR
     ; ==========================================================================
@@ -903,7 +885,6 @@ scheduler_dispatch:
     pop rbx
     pop rax
 
-
     iretq
 
 
@@ -915,7 +896,6 @@ scheduler_dispatch:
 
     inc qword [rel scheduler_idle_count]
 
-
     ; ==========================================================================
     ; Sprawdź ponownie aktualny task.
     ; ==========================================================================
@@ -925,7 +905,6 @@ scheduler_dispatch:
     bt [rel system_ready_mask], rax
 
     jc .return_current
-
 
     ; ==========================================================================
     ; Kernel jest awaryjnym fallbackiem.
@@ -937,7 +916,6 @@ scheduler_dispatch:
 
     mov qword [rel system_ready_mask], 1
 
-
     ; ==========================================================================
     ; Nie mamy zapisanego kontekstu kernela.
     ;
@@ -946,8 +924,6 @@ scheduler_dispatch:
     ;
     ; Przywracamy właśnie ten kontekst.
     ; ==========================================================================
-
-    mov rsp, rsp
 
     pop r15
     pop r14
@@ -983,7 +959,6 @@ scheduler_dispatch:
 
     jnz .return_current_saved
 
-
     ; ==========================================================================
     ; Brak zapisanego kontekstu.
     ;
@@ -1007,13 +982,11 @@ scheduler_task_exit:
 
     cli
 
-
     ; ==========================================================================
     ; CURRENT TASK
     ; ==========================================================================
 
     mov eax, [rel current_task_id]
-
 
     ; ==========================================================================
     ; KERNEL TASK NIE MOŻE ZOSTAĆ USUNIĘTY
@@ -1023,20 +996,17 @@ scheduler_task_exit:
 
     jz .kernel_exit
 
-
     ; ==========================================================================
     ; CLEAR READY
     ; ==========================================================================
 
     lock btr [rel system_ready_mask], rax
 
-
     ; ==========================================================================
     ; CLEAR CONTEXT
     ; ==========================================================================
 
     mov qword [rel task_rsp_table + rax * 8], 0
-
 
     ; ==========================================================================
     ; WYMUSZENIE DISPATCH
@@ -1047,7 +1017,6 @@ scheduler_task_exit:
     ; ==========================================================================
 
     int 0x80
-
 
     ; ==========================================================================
     ; NIE POWINNO SIĘ WYKONAĆ
@@ -1079,8 +1048,11 @@ scheduler_event_loop:
 .idle_loop:
 
     hlt
+
     sub rsp, 8
+
     call desktop_run
+
     add rsp, 8
 
     jmp .idle_loop
@@ -1093,7 +1065,6 @@ scheduler_event_loop:
 scheduler_fatal:
 
     cli
-
 
 .fatal_loop:
 
